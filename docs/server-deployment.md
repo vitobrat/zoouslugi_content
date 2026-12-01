@@ -8,7 +8,9 @@
 
 Подойдёт Debian с поддержкой **вложенных непривилегированных user/pid/mount/network namespaces**. `user.max_user_namespaces` не должен быть нулём. Контейнер worker работает под UID 10001, без capabilities, с `no-new-privileges`; Docker-сокет ему не передаётся. Только для него используется профиль `deploy/worker-seccomp.json`: Docker/Moby [default, commit a0fa708](https://github.com/moby/profiles/blob/a0fa70805f742f7da15b367770d802ea2a86c68b/seccomp/default.json) с разрешениями для Bubblewrap. У worker сняты внешний AppArmor-профиль Docker и маски системных путей для монтирования изолированного `/proc`. Если политика хоста запрещает unprivileged userns даже непривилегированному worker, рендер не работает; используйте подходящую Linux-VM. Проверка — настоящий вложенный рендер в разделе 4.
 
-Передайте на сервер исходники **этой студии** одной версии (checkout). Бренд-кит и локальные `content_skills/` уже входят в него. На машине владельца, где доступны общие продуктовые правила и контентные навыки, подготовьте переносимый комплект:
+**Готовый архив студии.** На машине с checkout, правилами и навыками выполните `scripts/package-server.sh /путь/pi-content-studio.tar.gz`. Передайте `.tar.gz` и `.tar.gz.sha256` на сервер. В пустом каталоге проверьте `sha256sum -c pi-content-studio.tar.gz.sha256`, распакуйте `tar --no-same-owner --same-permissions -xzf pi-content-studio.tar.gz` и перейдите в `pi-content-studio`. Материалы включены; переходите прямо к проверке `SHA256SUMS` и созданию `.env` ниже. Параметры GNU tar сохраняют права чтения кода и ресурсов для сервисного UID 10001, в том числе при `umask 077`.
+
+**Если вместо архива используется checkout:** передайте на сервер исходники **этой студии** одной версии. Бренд-кит и локальные `content_skills/` уже входят в него. На машине владельца, где доступны общие продуктовые правила и контентные навыки, подготовьте переносимый комплект:
 
 ```bash
 scripts/prepare-server-materials.sh ../zoouslugi_ai_rules "$HOME/.agents/skills"
@@ -20,7 +22,7 @@ scp .runtime/pi-server-materials.tgz owner@SERVER:~/
 
 ```bash
 mkdir -p .runtime
-tar -C .runtime -xzf ~/pi-server-materials.tgz
+tar --no-same-owner --same-permissions -C .runtime -xzf ~/pi-server-materials.tgz
 (cd .runtime/server-materials && sha256sum --quiet -c SHA256SUMS)
 cp .env.example .env
 scripts/server-secrets.sh

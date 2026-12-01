@@ -14,6 +14,9 @@ test -s "$folder/compose.yaml" || { echo "Commit the server package before makin
 "$folder/scripts/prepare-server-materials.sh" "${2:-../zoouslugi_ai_rules}" "${3:-$HOME/.agents/skills}" \
     "$folder/.runtime/server-materials"
 git rev-parse HEAD > "$folder/REVISION"
+# Docker copies these files as root; unprivileged services must be able to read them.
+# Keep the staging parent and the resulting archive private to the publisher.
+chmod -R a+rX,go-w "$folder"
 tar -C "$scratch" -czf "$scratch/release.tgz" pi-content-studio
 # Do not overwrite another operator's release.
 set -o noclobber

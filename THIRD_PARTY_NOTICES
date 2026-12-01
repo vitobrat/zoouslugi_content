@@ -1,0 +1,108 @@
+Optional local Russian speech runtime and model
+
+Piper runtime: piper-tts 1.8.0
+Source: https://github.com/OHF-Voice/piper1-gpl
+Runtime license: GPL-3.0-or-later.
+The runtime is installed separately in the private .runtime/audio/piper-venv,
+not vendored into this repository. The inspected installation retains COPYING;
+redistribution of the runtime must preserve its notices and satisfy its source
+distribution requirements. This notice does not relicense the studio.
+
+Voice: ru_RU-denis-medium
+Source: https://huggingface.co/rhasspy/piper-voices/tree/5041a7a49ae5b3a0f30e6837769eb03fdbb231bd/ru/ru_RU/denis/medium
+Revision: 5041a7a49ae5b3a0f30e6837769eb03fdbb231bd
+Model SHA256: 15fab56e11a097858ee115545d0f697fc2a316c41a291a5362349fb870411b0a
+Repository metadata declares MIT; the Denis MODEL_CARD identifies the dataset as
+CC0 and records finetuning from U.S. English Lessac medium. Model/dataset terms
+are separate from the GPL runtime; this is not a blanket claim for other voices.
+The checked installation preserves MODEL_CARD and provenance.json with hashes.
+The studio's soft_click and short_sweep are original procedural synthesis, not
+copied third-party recordings or generated music.
+
+
+ZooUslugi advertising creative and copywriting adaptation
+
+Source: https://github.com/coreyhaines31/marketingskills
+Revision: 88c79f6528a9347420e57ceb1fff9a60de651768
+License source:
+https://raw.githubusercontent.com/coreyhaines31/marketingskills/88c79f6528a9347420e57ceb1fff9a60de651768/LICENSE
+
+content_skills/ad-creative/SKILL.md and content_skills/copywriting/SKILL.md
+are compact Russian adaptations of upstream ad-creative and copywriting,
+with selected ideas from awareness-headlines, hook-system,
+static-ad-templates and copy-frameworks. Source links, reading scope,
+adaptation decisions and local feedback provenance are recorded in
+content_skills/SOURCE_NOTES.md. No upstream plugin, installer, executable
+integration, creative assets, customer quotes or example metrics are bundled.
+Upstream copywriting attributes part of its editorial method to Profound's
+improved-copywriting (https://github.com/retieedra-profound/skills-marketing-library,
+MIT); this adaptation does not import that repository or its source text.
+
+The advertising adaptations above are retired from the new ideation toolkit.
+Historical files and their notices are retained. The replacement research
+bundle lives in content_skills/ideation-ru/ and is not yet wired into the backend.
+Its per-component SOURCES.md files contain pinned sources, adaptation decisions
+and the applicable notices. New Russian teaching examples are original examples,
+not customer evidence or imported brand copy.
+
+Ideation toolkit v3 editorial and research additions (2026-11-22)
+
+Selected operations are adapted in Russian with original teaching examples:
+- blader/humanizer, a32f24407364c74c812b43c15926d638bee1e072,
+  MIT, Copyright (c) 2025 Siqi Chen.
+  Full notice: content_skills/ideation-ru/humanizer/SOURCES.md.
+- ilyautov/humanizer-ru, 20842fe5b219ad56f79e91aa68179cf7c3710f81,
+  MIT, Copyright (c) 2026 Ilya Utov.
+- smixs/humanizer-ru, ff990df404f78fb1a43fc574a725490bd1be8070,
+  MIT, Copyright (c) 2026 Serge Shima.
+  Both full notices: content_skills/ideation-ru/humanizer-ru/SOURCES.md.
+- hardikpandya/stop-slop, 8da1f030185bdfe8471220585162991eaeb970e9,
+  MIT, Copyright (c) 2025 Hardik Pandya.
+  Full notice: content_skills/ideation-ru/stop-slop/SOURCES.md.
+- phuryn/pm-skills, 9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef,
+  MIT, Copyright (c) 2026 Pawel Huryn.
+  Full notice: content_skills/ideation-ru/interview-script/LICENSE.
+
+The local ru-editor is independently written. No license was found for the
+inspected miolamio/claude-skills source; that source is not bundled or translated.
+The first-impression procedure uses the public Lyssna testing methodology as a
+research reference; no downloadable Lyssna skill, service or integration is bundled.
+Reading scope and source URLs are recorded in each module's SOURCES.md.
+Ideation toolkit v4 SMM additions (2026-11-22)
+
+Audience Research and Hook Writer adapt selected operations from
+social-media-skills/skills, f28cef2b7067ec64e79c9d85421c022c06659e03.
+MIT, Copyright (c) 2026 Frank Heijdenrijk.
+Full notices: content_skills/ideation-ru/audience-research/LICENSE and
+content_skills/ideation-ru/hook-writer/LICENSE.
+
+Caption Writer adapts selected operations from blacktwist/social-media-skills,
+4f85b07069983b3b0b9bbe6519fed7017edcce81.
+MIT, Copyright (c) 2026 Social Media Skills Contributors.
+Full notice: content_skills/ideation-ru/caption-writer/LICENSE.
+
+The Russian teaching examples are original. No publishing service, MCP or
+upstream plugin is installed. Content Pattern Analyzer remains a research
+reference. Each module's SOURCES.md records the reading and adaptation scope.
+
+MIT License
+
+Copyright (c) 2025 Corey Haines
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

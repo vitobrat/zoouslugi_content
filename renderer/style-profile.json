@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "reviewed_at": "2026-10-21",
+  "analysis": "Исторические analysis-only референсы: крупный конкретный тезис, ясная иерархия и показ действия. Не копировать фото, логотипы, текст и узнаваемые композиции; не использовать как факты или assets экспорта. Единственный активный визуальный канон — brand_assets/frame.md; этот файл хранит только provenance референсов.",
+  "references": ["references/design_refs/photo_2026-10-13_12-36-54.jpg", "references/design_refs/photo_2026-10-13_12-37-18.jpg", "references/design_refs/photo_2026-10-13_12-37-21.jpg", "references/design_refs/photo_2026-10-13_12-37-23.jpg", "references/design_refs/photo_2026-10-13_12-37-26.jpg", "references/design_refs/photo_2026-10-13_12-37-28.jpg", "references/design.md"],
+  "studio_references": ["docs/design-references/gavs-typography-reference.png", "docs/design-references/gavs-product-reference.png"],
+  "observed_hashes": {
+    "docs/design-references/gavs-typography-reference.png": "6dd3dc267d4ee15c0ea512e1b27df63815fd6ef3f503acb3d222df44cd70830b",
+    "docs/design-references/gavs-product-reference.png": "4c1b4a687fc2ed865beb84092badbc6af7b470be9d58004aad37249e53d37d0a",
+    "rules:references/design_refs/photo_2026-10-13_12-36-54.jpg": "5f0cce1c41b020754c3cb454ad7ef426c781c0dd3a26e9bb3af9a4375c1ce45f",
+    "rules:references/design_refs/photo_2026-10-13_12-37-18.jpg": "f638689c1406df7ea91fa61b5ef32a1b7090544465ec7b7c02664bd7c8895fae",
+    "rules:references/design_refs/photo_2026-10-13_12-37-21.jpg": "e18b09274bec3a205ee1e10f7c7f004b549f7e830914f67f1d381448bde05ef5",
+    "rules:references/design_refs/photo_2026-10-13_12-37-23.jpg": "13ea85d7788bcf380d21aea72aef92fe6aac0ad899deceb30e15cb5d13826c69",
+    "rules:references/design_refs/photo_2026-10-13_12-37-26.jpg": "4e5d2271e1706c835f410f04b93bde42eed5ecc6fea72219e510f1bb4f1af56d",
+    "rules:references/design_refs/photo_2026-10-13_12-37-28.jpg": "c3a911d4f44f9fc7450caab436ef35df1b66422cc4f77cc7cec1e083eaf041df"
+  }
+}

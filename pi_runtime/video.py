@@ -1,0 +1,63 @@
+"""Check a local HyperFrames composition and export a browser-ready MP4."""
+
+import argparse
+import hashlib
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+from pi_runtime.sandbox import controlled_process, sandbox_command
+
+
+def verify_video(path: Path) -> None:
+    """Require a timed H.264 video stream in an MP4 container."""
+    with tempfile.TemporaryDirectory(prefix="pi-probe-") as directory:
+        command = sandbox_command(Path(directory), [
+            "/app/node_modules/@ffprobe-installer/linux-x64/ffprobe", "-v", "error",
+            "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height",
+            "-of", "json", "/input.mp4",
+        ])
+        split = command.index("--")
+        command[split:split] = ["--ro-bind", str(path.resolve(strict=True)), "/input.mp4"]
+        report = json.loads(controlled_process(command, timeout=30).stdout)
+    if not ("mp4" in report["format"]["format_name"].split(",") and float(report["format"].get("duration", 0)) > 0
+            and any(s["codec_type"] == "video" and s["codec_name"] == "h264" and s.get("width") and s.get("height")
+                    for s in report["streams"])):
+        raise ValueError("Нужен воспроизводимый MP4 с видеодорожкой H.264.")
+
+
+def render(source: Path, destination: Path) -> None:
+    """Publish the video only after both native check and render succeed."""
+    if destination.suffix.lower() != ".mp4":
+        raise ValueError("Укажите имя выходного файла с расширением .mp4.")
+    digest = hashlib.sha256((source / "index.html").read_bytes()).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="pi-video-") as directory:
+        work = Path(directory)
+        shutil.copytree(source, work / "source", ignore=shutil.ignore_patterns(".hyperframes", "node_modules"))
+        for operation, timeout in (("check", 170), ("render", 620)):
+            (work / "request.json").write_text(json.dumps({
+                "version": 1, "source_digest": digest, "format": "video", "operation": operation,
+            }))
+            controlled_process(sandbox_command(work, ["/node", "/app/renderer/native.mjs"]), timeout=timeout)
+            result = json.loads((work / "result.json").read_text())
+            if not result["ok"]:
+                raise ValueError(f"{operation}: {json.dumps(result, ensure_ascii=False)[:12000]}")
+        encoded = work / "artifacts/video.mp4"
+        verify_video(encoded)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
+            temp = Path(handle.name)
+        try:
+            shutil.copyfile(encoded, temp)
+            temp.replace(destination)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    render(args.source, args.destination)

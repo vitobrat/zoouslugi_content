@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "release": "0.8.181",
+  "commit": "ae02e5aceff4742e5d72c20f0859eb3e6b449035",
+  "archive_sha256": "1bd037499e4ad5fd41863390514f46481a604f07d85742b6d167b7a6358c7bf8",
+  "bundle_manifest_sha256": "af7f18480f81f30381d78e84e83a5a7323c1089d61bc3639baba76b7c7963a21",
+  "browser": "155.0.8059.84",
+  "packages": {
+    "@ffmpeg-installer/linux-x64": "4.1.0",
+    "@ffprobe-installer/linux-x64": "5.2.0",
+    "@hyperframes/player": "0.8.181",
+    "@hyperframes/sdk": "0.8.181",
+    "@puppeteer/browsers": "3.2.2",
+    "animejs": "4.2.2",
+    "gsap": "3.14.2",
+    "hyperframes": "0.8.181",
+    "lottie-web": "5.13.0",
+    "puppeteer-core": "25.14.0",
+    "three": "0.180.0"
+  }
+}

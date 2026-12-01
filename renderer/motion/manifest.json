@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "version": 1,
+  "runtime": {"hyperframes": "0.8.181", "gsap": "3.14.2", "global": "ZuMotion", "bootstrap": "scene.js"},
+  "identity": {"frame": "brand_assets/frame.md", "taste": "brand_assets/editing-taste.md", "scene_contract": "scene-contract.json"},
+  "sync_points": ["start", "settle", "holdEnd", "end"],
+  "capabilities": [
+    {
+      "id": "logo-lockup", "file": "logo.js", "function": "logoLockup", "roles": ["producer", "reviewer", "assembler"],
+      "purpose": "Цельный оригинальный SVG спокойно появляется и остаётся читаемым; без вспышки и пересборки букв.",
+      "parameters": "{target, id, at=0, enter=0.45, hold=1.5, rise=16}",
+      "channels": ["opacity", "y"], "default_seconds": {"enter": 0.45, "hold": 1.5},
+      "assets": ["wordmark"], "limits": ["Exact SVG aspect/fills/clear space; no recolor/morph", "No auto exit; final lockup holds"],
+      "catalog_basis": ["registry/components/logo-brand-close/logo-brand-close.html", "registry/blocks/logo-outro/logo-outro.html"],
+      "adaptation": "Uses lockup/settled hold principle only; catalog text-generated lettering would violate canonical SVG, so original whole-source reveal is authored here."
+    },
+    {
+      "id": "mascot-reveal", "file": "mascot.js", "function": "mascotReveal", "roles": ["producer", "reviewer"],
+      "purpose": "Появление цельного разрешённого PNG по смыслу сцены, затем покой.",
+      "parameters": "{target, id, at=0, enter=0.45, hold=1.5, rise=32}",
+      "channels": ["opacity", "y"], "default_seconds": {"enter": 0.45, "hold": 1.5},
+      "assets": ["mascot"], "limits": ["Whole PNG only; not walking/acting/limb animation", "Choose actual profile by scene, not always neutral"],
+      "catalog_basis": ["registry/components/titlecard-calm/titlecard-calm.html"],
+      "adaptation": "Applies finite purposeful reveal/hold to approved transparent source; no catalog media copied."
+    },
+    {
+      "id": "mascot-attention", "file": "mascot.js", "function": "mascotAttention", "roles": ["producer", "reviewer"],
+      "purpose": "Однократное небольшое равномерное приближение всего PNG; существующий взгляд направляет к тезису.",
+      "parameters": "{target, id, at, duration=0.45, hold=1.5, scale=1.035}",
+      "channels": ["scale"], "default_seconds": {"move": 0.45, "hold": 1.5},
+      "assets": ["mascot"], "limits": ["Uniform scale 1..1.06; no pulse/loop/reset", "Not facial expression, gesture, rig, or gaze generation"],
+      "catalog_basis": ["registry/components/titlecard-calm/titlecard-calm.html"],
+      "adaptation": "Own whole-image editorial approach; jointed animation requires a different authorized source."
+    },
+    {
+      "id": "text-lines", "file": "text.js", "function": "textLines", "roles": ["producer", "reviewer"],
+      "purpose": "Смысловые block-строки читаемого текста появляются по порядку и полностью останавливаются.",
+      "parameters": "{targets:[scoped selectors], id, at=0, enter=0.45, stagger=0.1, words, hold=max(1.5,words/2.5), rise=24}",
+      "channels": ["opacity", "y"], "default_seconds": {"enter_each": 0.45, "stagger": 0.1, "minimum_hold": 1.5},
+      "assets": ["local Nunito Sans 400/700"], "limits": ["1..8 explicit lines, approved copy spacing preserved", "Reading hold follows LAST settle; no shimmer/blur/tracking during read"],
+      "catalog_basis": ["registry/components/text-stagger/text-stagger.html", "registry/components/shared-axis-y/shared-axis-y.html"],
+      "adaptation": "Reuses explicit stagger principle, not generic fonts/blur/shimmer or DOM text reconstruction."
+    },
+    {
+      "id": "shared-object", "file": "shared-object.js", "function": "sharedObject", "roles": ["assembler", "reviewer"],
+      "purpose": "Assembler непрерывно перемещает один и тот же объект между авторскими позами на смысловом стыке.",
+      "parameters": "{target, id, at, duration=0.35, hold=1.5, from:{x,y,scale}, to:{x,y,scale}}",
+      "channels": ["x", "y", "scale"], "default_seconds": {"move": 0.35, "hold": 1.5},
+      "assets": ["existing shared subject"], "limits": ["Assembler owner required; one DOM subject outside child roots", "No runtime measurements or duplicate-image crossfade", "Provide from pose matching previous settled state"],
+      "catalog_basis": ["registry/components/shared-axis-y/shared-axis-y.html"],
+      "adaptation": "Catalog shared-axis-y is an entry stagger, not actual shared-object identity. This primitive authors a single-object handoff explicitly."
+    },
+    {
+      "id": "highlight", "file": "highlight.js", "function": "highlight", "roles": ["producer", "reviewer", "assembler"],
+      "purpose": "Одна фирменная полоса или линия выделяет существующий смысл и замирает.",
+      "parameters": "{target, id, at, duration=0.35, hold=1.5}",
+      "channels": ["scaleX"], "default_seconds": {"draw": 0.35, "hold": 1.5},
+      "assets": [], "limits": ["Band accent_soft behind black glyphs or accent rule with canonical gap", "Does not recolor source UI or invent a click"],
+      "catalog_basis": ["registry/components/marker-highlight/marker-highlight.html"],
+      "adaptation": "Uses cue/draw/hold principle with canonical simple band; no copied SVG marker media, no word bounce."
+    }
+  ],
+  "examples": [
+    {"id": "brand-motion-study", "file": "examples/brand-motion-study.html", "duration_seconds": 10, "width": 1080, "height": 1920,
+     "capabilities": ["logo-lockup", "mascot-reveal", "mascot-attention", "text-lines", "shared-object", "highlight"],
+     "required_asset_ids": ["brand_wordmark", "mascot_neutral_front"],
+     "proof_times": [0, 0.225, 0.45, 0.65, 1.1, 2.2, 2.65, 2.75, 3.15, 3.5, 5.4, 5.575, 5.75, 7.5, 9.967],
+     "description": "Original brand motion laboratory, not a published product promo. Approved identity and locally authored semantic labels only; no product promises or remote media."},
+    {"id": "brand-lockup", "file": "examples/brand-lockup.html", "duration_seconds": 4, "width": 1080, "height": 1920,
+     "capabilities": ["logo-lockup", "text-lines"], "required_asset_ids": ["brand_wordmark"],
+     "composition_id": "zu-lockup", "mount": "template; host id must equal zu-lockup; scripts/styles inside template",
+     "proof_times": [0, 0.225, 0.45, 0.6, 1.05, 2.65, 3.967],
+     "description": "Independent local branded end-lockup sub-composition; no flash, no exit, no invented offer."},
+    {"id": "brand-lockup-host", "file": "examples/brand-lockup-host.html", "duration_seconds": 4, "width": 1080, "height": 1920,
+     "capabilities": ["logo-lockup", "text-lines"], "required_asset_ids": ["brand_wordmark"],
+     "composition_id": "zu-lockup-host", "mount": "standalone index.html; runtime nests zu-lockup exactly once",
+     "proof_times": [0, 0.225, 0.45, 0.6, 1.05, 2.65, 3.967],
+     "description": "Runnable root for the template example; copy its staged bytes to isolated index.html, retaining bundled assets."}
+  ],
+  "verification_status": "source_authored_not_rendered; integration owner runs consolidated isolated smoke and visual review"
+}

@@ -1,0 +1,7 @@
+{
+  "defaultProvider": "openai-codex",
+  "defaultModel": "gpt-6.1-sol",
+  "defaultThinkingLevel": "high",
+  "defaultTools": ["read", "write", "edit", "ls", "find", "grep", "bash", "question", "websearch", "webfetch", "image_generate"],
+  "extensions": ["-builtin:mcp", "-builtin:codemode", "-builtin:tool-search"]
+}

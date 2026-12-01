@@ -1,0 +1,6 @@
+{
+  "name": "pi-content-studio-render-host",
+  "private": true,
+  "workspaces": ["renderer"],
+  "scripts": {"setup-renderer": "node renderer/setup.mjs"}
+}

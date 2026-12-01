@@ -1,0 +1,21 @@
+{
+  "version": 4,
+  "upstream": {
+    "repository": "https://github.com/coreyhaines31/marketingskills",
+    "commit": "88c79f6528a9347420e57ceb1fff9a60de651768",
+    "license": "MIT"
+  },
+  "skills": [
+    {
+      "id": "zu-ad-creative",
+      "file": "ad-creative/SKILL.md",
+      "roles": ["director", "producer", "reviewer"]
+    },
+    {
+      "id": "zu-ad-copywriting",
+      "file": "copywriting/SKILL.md",
+      "roles": ["director", "editor", "reviewer"]
+    }
+  ],
+  "context_file": "marketing-context.json"
+}

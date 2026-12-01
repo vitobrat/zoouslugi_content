@@ -1,0 +1,21 @@
+{
+  "id": "manual-owners-20261102",
+  "content_classes": ["platform_intro"],
+  "audience": "owner",
+  "sources": [
+    {"path": "data/pilots/product-carousels-20261102/owners/contact-sheet.png", "sha256": "98bddde7d017075ce599cd55933e9a90fca8a52d21891767d72c962e4b6f4ceb"},
+    {"path": "data/pilots/product-carousels-20261102/owners-copy.json", "sha256": "29259fe6d3ae5a38f355369de637dbc399726931c6fb675fdb1f0eee58f2c0cb"},
+    {"path": "data/pilots/product-carousels-20261102/owners/source-provenance.json", "sha256": "43aa1f12623b16e006fc1b97cea800c2d22e379026ff2fb85680a037e93e3c31"}
+  ],
+  "status": "own_series_analysis_reference_only",
+  "exportable": false,
+  "product_fact_authority": false,
+  "feedback_scope": "Пользователь сообщил положительную оценку внешнего вида этих каруселей руководителем; позднее предпочёл меньше новых фотографий. Это не human approval новой публикации, не одобрение всех claims и не данные эффективности.",
+  "transfer": "Один автор всей серии; продукт и адресат сразу, конкретный UI-аргумент, связанная польза, один CTA. Композиции свободные; не копировать готовые карточки, не делать фото/маскота обязательными.",
+  "cards": [
+    {"argument": "Продукт сразу назван и связан с владельцем: выбор услуг и документы под рукой", "new_contribution": "Назначение платформы и две связанные выгоды", "sources": [{"path": "brand_assets/logos/LogoZoouslugi.svg", "selector": "Original SVG"}]},
+    {"argument": "Крупные предметные поля услуги объясняют выбор и запись, а не заменяют объяснение миниатюрой экрана", "new_contribution": "Конкретный механизм поиска, выбора и записи", "sources": [{"path": "design-preview/service-card-mobile-first.html", "selector": "services[0]; .main-copy; .photo img; .foot .cta; omit owner/price/verified/address"}]},
+    {"argument": "Два настоящих узла исходного баннера связывают профиль с документами; не придумывается защищённый экран", "new_contribution": "Удобство хранения документов на той же платформе, где выбирают услуги", "sources": [{"path": "design-preview/zoouslugi-create-pet-banner.html", "selector": "section[data-create-banner].data-steps[0],[2]; ICONS.paw/file"}]},
+    {"argument": "Один следующий путь после объяснения пользы профиля", "new_contribution": "Переход на сайт, регистрация и добавление питомца", "sources": [{"path": "design-preview/zoouslugi-create-pet-banner.html", "selector": "a.now > .now-plus"}]}
+  ]
+}

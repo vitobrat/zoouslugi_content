@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "purpose": "Per-scene source handoff; author concrete geometry and approved copy, not a fixed layout.",
+  "required": ["scene_id", "owner", "source_file", "composition_id", "duration_seconds", "copy_ids", "asset_ids", "recipe_ids", "poses", "sync_points", "seams"],
+  "fields": {
+    "scene_id": "Unique namespace matching the editorial ID grammar ^[A-Za-z][A-Za-z0-9_-]{0,63}$; preserve existing case, underscores and hyphens. Every DOM id starts with scene_id + '-'.",
+    "owner": "One scene worker identity. Only this owner patches source_file; assembler owns index/root and seams.",
+    "source_file": "One actual compositions/<scene_id>.html or monolithic index.html owner. No refinement wrapper files.",
+    "composition_id": "Host and template data-composition-id = literal window.__timelines key. Host DOM id is scene_id; inner DOM id is scene_id + '-root' to avoid duplicate DOM ids. Registry key never derived after runtime assembly strips data attributes.",
+    "duration_seconds": "Finite positive local duration inside the production contract. Root duration is exact accepted request, including 60 seconds; no global timeScale.",
+    "copy_ids": "Approved IDs and exact text; line spans may subdivide an ID but must preserve word spacing. No new product promises.",
+    "asset_ids": "Allowed local original/normalized asset paths, SHA256 and provenance. Exact logo SVG and PNG pixels; no substituted media.",
+    "recipe_ids": "Explicit selected capability IDs and staged bundle digest. Read source and applicable recipe before use.",
+    "poses": "Named subject, initial/settled/final authored x/y/uniform scale/opacity, readable static CSS state. No late layout measurements.",
+    "sync_points": "Unique cue id with the same editorial ID grammar, and local finite ordered start <= settle <= holdEnd <= end. Reading hold starts after all copy settles.",
+    "seams": "List incoming/outgoing semantic object IDs, boundary time and sole assembler owner; empty for cuts. Keep shared objects outside child roots for assembler access."
+  },
+  "runtime": {
+    "global": "window.ZuMotion",
+    "create": "const scene = ZuMotion.createScene({gsap, root, id: 'literal-composition-id', duration, owner: 'scene'|'assembler'});",
+    "append": "ZuMotion.<recipe>(scene, options) adds explicit initial states and finite tweens to scene.tl and returns numeric sync points.",
+    "register": "After all tweens assign window.__timelines['literal-composition-id'] = scene.finish() exactly once inline. HyperFrames runtime precreates the registry; production AST forbids assigning window.__timelines itself. finish validates/finalizes and RETURNS the existing paused scene.tl; it never registers or creates another timeline. Production uses direct top-level ZuMotion calls, literal scoped targets and this final registration, no aliases/callbacks/debug writes. Recipes do not measure fonts/layout; renderer must await fonts/assets before capture. Trusted standalone demos may initialize the registry and build inside document.fonts.ready; those wrappers are not production authoring syntax. No play().",
+    "external_tweens": "If adding raw scene.tl tweens, call scene.claim(element, channels, at, secondsIncludingHold) first and declare both endpoints. Direct writes cannot be automatically policed by the recipe library.",
+    "static": "Without JS, authored CSS displays readable settled scene. JS timeline initial states are t=0 tl.set, not CSS transforms or page-load gsap.set.",
+    "lifecycle": "Animate non-clip descendants; runtime owns clip visibility/media. No global killTweensOf, wrapper-on-wrapper repair, random/clock/event motion or network.",
+    "seek": "Explicit fromTo with immediateRender:false and initial states at t=0; compare same time from forward and reverse histories. Claims protect written channels through holdEnd."
+  },
+  "review": {
+    "times": "first, movement midpoint, settle, holdEnd, final visible frame; seam dense samples at frame intervals before/through/after.",
+    "phone": "360 px wide, exact local Nunito Sans 400/700, safe fields and minimum sizes from frame; text rests during reading.",
+    "evidence": "Bind observations to source_digest, output_hash, frame_id, time and actual provided frames. Unseen motion is unverified.",
+    "audio": "Recipe sync points are cues, not generated sound. Use real file rights/provenance/transcript/measured duration or exact provider prerequisite."
+  }
+}

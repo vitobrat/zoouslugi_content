@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +22,7 @@ from PIL import Image
 
 from pi_runtime.session import PiSession, _failure
 from pi_runtime import render_slots
+from pi_runtime.render_error import describe
 from workbench.infrastructure import executor
 from workbench.infrastructure.pi_archive import MAX_FILE, inventory, unpack
 from workbench.infrastructure.pi_dependencies import validate_dependencies
@@ -326,3 +328,246 @@ echo ok > "$PI_WORK_DIR/done"
     subprocess.run([sys.executable, "-I", str(ROOT / "pi_runtime/local_shell.py"), command], check=True,
                    env={**os.environ, "PI_STUDIO_WORK_DIR": str(work), "PI_STUDIO_IMAGE_DIR": str(work / "images")})
     assert (work / "done").read_text().strip() == "ok"
+
+
+def _layout_diagnostic(*, runtime_ok=True, diagnostic="CLI process_failed."):
+    finding = {"code": "text_box_overflow", "severity": "error",
+               "message": "Text extends outside its nearest visual/container box.",
+               "selector": "#caption", "sourceFile": "index.html", "time": 1.25}
+    report = {"ok": False, "browserSkipped": False,
+              "layout": {"ok": False, "errorCount": 1, "findings": [finding]},
+              "runtime": {"ok": runtime_ok, "findings": []}}
+    return describe("check", {"ok": False, "diagnostic": diagnostic, "exit_code": 1, "report": report})
+
+
+def _session(monkeypatch, handler):
+    seen = []
+
+    @asynccontextmanager
+    async def open_session(**options):
+        work = options["work_dir"]
+        session = {"id": str(uuid4()), "prompts": [], "closed": False}
+        seen.append(session)
+
+        async def ask(prompt):
+            session["prompts"].append(prompt)
+            return handler(work, len(session["prompts"]), prompt)
+
+        try:
+            yield SimpleNamespace(session_id=session["id"], ask=ask)
+        finally:
+            session["closed"] = True
+
+    monkeypatch.setattr(executor, "open_pi_session", open_session)
+    return seen
+
+
+def _envelope():
+    return json.dumps({"title": "Сцена", "description": "Для специалистов"})
+
+
+@pytest.mark.parametrize("kind", ["creative", "chat"])
+def test_explicit_retry_corrects_existing_source_once_before_publication(monkeypatch, tmp_path, kind):
+    objects = MemoryObjects()
+    runner = executor.PiExecutor(objects, tmp_path)
+    outputs = []
+
+    def author(work, turn, prompt):
+        src = work / "source/index.html"
+        if turn == 1:
+            if not src.exists():
+                src.write_text("original")
+            elif kind == "chat":
+                assert src.read_text() == "original"
+                src.write_text("edit")
+        else:
+            assert src.read_text() == ("original" if kind == "creative" else "edit")
+            assert "text_box_overflow" in prompt and "#caption" in prompt and "1.25" in prompt
+            src.write_text("corrected")
+        return _envelope()
+
+    sessions = _session(monkeypatch, author)
+
+    def checked(source, ready, mode, times):
+        contents = (source / "index.html").read_bytes()
+        (ready / "Ролик.mp4").write_bytes(contents)
+        outputs.append(ready)
+        if failing[0]:
+            failing[0] = False
+            raise ValueError(_layout_diagnostic())
+
+    monkeypatch.setattr(executor, "_render_files", checked)
+    failing = [False]
+    fields = {}
+    if kind == "chat":
+        base = asyncio.run(runner.execute(job("creative", "video")))
+        fields["base"] = base
+        sessions.clear()
+        outputs.clear()
+    saved = objects.store.copy()
+    failing[0] = True
+    command = job(kind, "video", retry_diagnostic="Предыдущая попытка не завершилась.", **fields)
+    if kind == "chat":
+        command["retry_attempt_id"] = command["id"]
+    result = asyncio.run(runner.execute(command))
+    assert len(sessions) == 1 and len(sessions[0]["prompts"]) == 2 and sessions[0]["closed"]
+    assert sessions[0]["id"] == result["session_id"]
+    assert len(outputs) == len(set(outputs)) == 2
+    assert all(objects.store[k] == v for k, v in saved.items())
+    assert objects.store[result["files"][0]["key"]] == b"corrected"
+    assert len(objects.store) == len(saved) + 3
+    record = json.loads(next((tmp_path / "audit").glob(command["id"] + "-*.json")).read_bytes())
+    assert record["turns_started"] == record["turns_confirmed"] == 2
+    assert record["rejections"] == [{"turn": 1, "file": "source/index.html"}]
+    if kind == "chat":
+        for binding in (None, command["id"]):
+            stale = job("chat", "video", base=base, retry_diagnostic=command["retry_diagnostic"])
+            if binding:
+                stale["retry_attempt_id"] = binding
+            failing[0] = True
+            with pytest.raises(executor.PiAttemptError):
+                asyncio.run(runner.execute(stale))
+            assert len(sessions[-1]["prompts"]) == 1
+
+
+@pytest.mark.parametrize("reason,confirmed", [
+    ("ordinary", 1), ("pi_timeout", 0), ("unknown_pi", 0), ("render_timeout", 1),
+    ("mixed_check", 1), ("check_deadline", 1), ("raw_stderr", 1), ("storage", 1), ("os", 1),
+    ("budget", 1),
+])
+def test_only_confirmed_local_rejections_can_receive_another_turn(monkeypatch, tmp_path, reason, confirmed):
+    objects = MemoryObjects()
+    command = job("creative", "video")
+    if reason != "ordinary":
+        command["retry_diagnostic"] = "Ручной повтор"
+    calls = []
+
+    def author(work, turn, prompt):
+        if reason == "pi_timeout":
+            raise TimeoutError
+        if reason == "unknown_pi":
+            raise ValueError("Pi не вернул все поля готового материала.")
+        (work / "source/index.html").write_text("current")
+        return _envelope()
+
+    sessions = _session(monkeypatch, author)
+    clock = [0]
+
+    def render_checked(source, ready, mode, times):
+        if reason == "storage":
+            (ready / "Ролик.mp4").write_bytes(b"fixture")
+            return
+        if reason == "os":
+            raise OSError("no space left")
+        if reason == "render_timeout":
+            raise ValueError("Истекло время рендера.")
+        if reason == "mixed_check":
+            raise ValueError(_layout_diagnostic(runtime_ok=False))
+        if reason == "check_deadline":
+            raise ValueError(_layout_diagnostic(diagnostic="CLI deadline."))
+        if reason == "raw_stderr":
+            raise ValueError(str(_layout_diagnostic()))
+        if reason == "budget":
+            clock[0] += executor.MODEL_BUDGET + 1
+        raise ValueError(_layout_diagnostic())
+
+    def put(path, key, name):
+        calls.append(name)
+        raise ValueError("Pi не вернул все поля готового материала.")
+
+    monkeypatch.setattr(executor, "_render_files", render_checked)
+    monkeypatch.setattr(objects, "put", put)
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        original_time = loop.time
+        monkeypatch.setattr(loop, "time", lambda: original_time() + clock[0])
+        await executor.PiExecutor(objects, tmp_path).execute(command)
+
+    with pytest.raises(executor.PiAttemptError):
+        asyncio.run(run())
+    assert len(sessions) == 1 and len(sessions[0]["prompts"]) == 1
+    assert calls == (["Ролик.mp4"] if reason == "storage" else [])
+    receipt = json.loads(next((tmp_path / "audit").glob("*.json")).read_bytes())
+    assert receipt["session_id"] == sessions[0]["id"]
+    assert receipt["turns_started"] == 1 and receipt["turns_confirmed"] == confirmed
+
+
+def test_second_source_rejection_records_private_bounded_paths_not_bytes(monkeypatch, tmp_path):
+    def author(work, turn, prompt):
+        source = work / "source"
+        (source / "index.html").write_text("<html>private manuscript</html>")
+        (source / ".notes").write_text("private manuscript")
+        (source / "access-token.txt").write_text("secret")
+        if turn == 2:
+            assert "source/.notes" in prompt
+        return _envelope()
+
+    sessions = _session(monkeypatch, author)
+    objects = MemoryObjects()
+    with pytest.raises(executor.PiAttemptError, match=r"source/\.notes"):
+        asyncio.run(executor.PiExecutor(objects, tmp_path).execute(job("creative", "video", retry_diagnostic="да")))
+    receipt = json.loads(next((tmp_path / "audit").glob("*.json")).read_bytes())
+    assert not objects.store and len(sessions) == 1 and len(sessions[0]["prompts"]) == 2
+    assert receipt["turns_confirmed"] == 2 and receipt["outcome"] == "failed"
+    assert receipt["rejections"] == [{"turn": n, "file": "source/.notes"} for n in (1, 2)]
+    assert {e["path"] for e in receipt["source_manifest"]["files"]} == {"source/index.html", "source/.notes"}
+    assert not any(word in json.dumps(receipt) for word in ("private manuscript", "access-token", "secret"))
+
+
+def test_stopping_during_local_check_preserves_cancellation_not_a_repair(monkeypatch, tmp_path):
+    def author(work, turn, prompt):
+        (work / "source/index.html").write_text("current")
+        return _envelope()
+
+    sessions = _session(monkeypatch, author)
+    finish = threading.Event()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+
+        def delayed(*args):
+            loop.call_soon_threadsafe(started.set)
+            assert finish.wait(timeout=5)
+            raise ValueError(_layout_diagnostic())
+
+        monkeypatch.setattr(executor, "_render_files", delayed)
+        task = asyncio.create_task(executor.PiExecutor(MemoryObjects(), tmp_path).execute(
+            job("creative", "video", retry_diagnostic="retry")
+        ))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            task.cancel()
+        finally:
+            finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    assert len(sessions) == 1 and len(sessions[0]["prompts"]) == 1
+
+
+def test_fix_result_envelope_before_any_export(monkeypatch, tmp_path):
+    def author(work, turn, prompt):
+        source = work / "source/index.html"
+        if turn == 1:
+            source.write_text("unchanged source")
+            return "не JSON"
+        assert "result.json" in prompt and source.read_text() == "unchanged source"
+        return _envelope()
+
+    exports = []
+
+    def local_export(source, ready, mode, times):
+        exports.append(ready)
+        (ready / "Ролик.mp4").write_bytes(b"fixture")
+
+    sessions = _session(monkeypatch, author)
+    monkeypatch.setattr(executor, "_render_files", local_export)
+    objects = MemoryObjects()
+    result = asyncio.run(executor.PiExecutor(objects, tmp_path).execute(
+        job("creative", "video", retry_diagnostic="Предыдущий отказ")
+    ))
+    assert len(exports) == len(sessions) == 1 and len(sessions[0]["prompts"]) == 2
+    assert result["source"]["key"] in objects.store

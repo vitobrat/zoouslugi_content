@@ -1,5 +1,6 @@
 """Execute a single workbench job against real Pi and immutable object storage."""
 
+import ast
 import asyncio
 import json
 import logging
@@ -9,6 +10,8 @@ import shutil
 import stat
 import tempfile
 import time
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
 from zipfile import ZipFile
@@ -16,6 +19,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 from pi_runtime import open_pi_session
+from pi_runtime.render_error import CompositionDiagnostic
 from pi_runtime.render_slots import render_slot
 from pi_runtime.snapshots import export
 from pi_runtime.video import render
@@ -29,6 +33,7 @@ from workbench.infrastructure.pi_dependencies import validate_dependencies
 
 MODEL = "gpt-6.1-sol"
 LOG = logging.getLogger(__name__)
+MODEL_BUDGET = 1200
 _WORKSPACE = re.compile(
     r"pi-work-(?P<job>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-"
     r"(?P<attempt>[0-9a-f]{32})-[a-z0-9_]{8}"
@@ -43,16 +48,123 @@ class PiAttemptError(RuntimeError):
         self.session_id = session_id
 
 
+@dataclass(frozen=True)
+class _Prepared:
+    title: str
+    description: str
+    files: tuple[Path, ...]
+    archive: Path
+
+
+_PRIVATE = re.compile(r"auth|credential|secret|passwd|password|token|bearer|api[-_]?key|cookie|"
+                      r"id_(?:rsa|ed25519)|\.npmrc|(?:^|[.])env(?:$|[.])|"
+                      r"\.(?:pem|pfx|key)$|sk[-_]|[A-Za-z0-9_-]{32,}", re.I)
+
+
+def _safe_path(raw: object) -> str:
+    if not isinstance(raw, str) or not raw or len(raw) > 160:
+        return "[имя скрыто]"
+    parts = raw.split("/")
+    if (len(parts) > 12 or _PRIVATE.search(raw)
+            or any(p in {"", ".", ".."} or not re.fullmatch(r"[\w. -]{1,60}", p) for p in parts)):
+        return "[имя скрыто]"
+    return raw
+
+
+class _AuthorRejection(ValueError):
+    """Only raised at a known author-owned, pre-publication validation boundary."""
+
+    def __init__(self, detail: str, filename: str):
+        self.filename = _safe_path(filename)
+        super().__init__(f"{detail} ({self.filename})")
+
+
+_ENVELOPE_ERRORS = {
+    "Ответ Pi превышает размер структурированного результата.",
+    "Pi не вернул ожидаемый JSON результата.", "Pi не вернул объект результата.",
+    "Pi не вернул все поля готового материала.", "Текст отсутствует или слишком длинный.",
+    "Нужны времена показа карточек от 0 до 300 секунд.",
+    "Времена показа карточек должны возрастать.", "Недопустимый тип, ссылка или размер файла.",
+}
+_TREE_ERRORS = {
+    "Не найдена папка исходников.", "Не создан редактируемый source/index.html.",
+    "Слишком много файлов в исходнике.", "Исходник превышает 256 МиБ.",
+    "Недопустимый тип, ссылка или размер файла.",
+}
+_DEPENDENCY_ERRORS = {
+    "Для srcset сохраните изображение отдельным файлом вместо data URI.",
+    "Недопустимый дескриптор изображения в srcset.",
+    "Используйте пути к ресурсам относительно исходника, без base href.",
+    "Слишком большой текстовый файл композиции.",
+}
+
+
+def _checked(fn, errors: set[str], filename: str, *args):
+    try:
+        return fn(*args)
+    except ValueError as exc:
+        message = str(exc)
+        if message in errors:
+            if fn is inventory and message == "Не создан редактируемый source/index.html.":
+                filename = "source/index.html"
+            raise _AuthorRejection(message, filename) from exc
+        if fn is inventory and (m := re.fullmatch(r"Недопустимый путь в архиве исходников: (.{1,160})\.", message)):
+            try:
+                name = ast.literal_eval(m[1])
+            except (ValueError, SyntaxError):
+                name = ""
+            raise _AuthorRejection("Недопустимый путь в архиве исходников.", name) from exc
+        if fn is validate_dependencies and (m := re.fullmatch(r"В исходнике (.{1,1024}) не сохранён локальный ресурс\.", message)):
+            raise _AuthorRejection("В исходнике не сохранён локальный ресурс.", f"source/{m[1]}") from exc
+        raise
+
+
+def _manifest(source: Path) -> dict:
+    """Describe at most 64 author files, without reading bytes or following links."""
+    files = []
+    seen = 0
+    try:
+        if source.resolve() != source or not source.is_dir():
+            return {"files": files, "unavailable": True}
+        pending = [source]
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen > 256 or len(files) >= 64:
+                        return {"files": files, "truncated": True}
+                    p = Path(entry.path)
+                    if entry.name in {".git", ".hyperframes", "node_modules"} or _PRIVATE.search(entry.name):
+                        continue
+                    name = _safe_path(p.relative_to(source.parent).as_posix())
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(p)
+                    elif entry.is_file(follow_symlinks=False):
+                        info = entry.stat(follow_symlinks=False)
+                        if info.st_nlink == 1:
+                            files.append({"path": name, "size": info.st_size})
+    except (OSError, RuntimeError):
+        return {"files": files, "unavailable": True}
+    return {"files": files, "truncated": False}
+
+
 async def _offload(fn, *args):
     # A cancelled transfer/render must stop using the directory before cleanup.
     task = asyncio.create_task(asyncio.to_thread(fn, *args))
     try:
         return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        try:
-            await task
-        finally:
-            raise
+    except asyncio.CancelledError as cancelled:
+        # A late validator rejection cannot turn a stopped attempt into a repair.
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not task.cancelled():
+            task.exception()
+        raise cancelled
 
 
 def _record(path: Path, receipt: dict) -> None:
@@ -127,7 +239,8 @@ class PiExecutor:
         attempt = uuid4().hex
         record_path = audit / f"{key}-{attempt}.json"
         receipt = {"id": key, "attempt": attempt, "kind": kind, "mode": mode, "slot": job["slot"],
-                   "started": time.time(), "phase": "restore", "model": MODEL, "thinking": "high"}
+                   "started": time.time(), "phase": "restore", "model": MODEL, "thinking": "high",
+                   "turns_started": 0, "turns_confirmed": 0}
         _record(record_path, receipt)
         try:
             with tempfile.TemporaryDirectory(dir=self.root, prefix=f"pi-work-{key}-{attempt}-") as directory:
@@ -141,25 +254,68 @@ class PiExecutor:
                 prompt = await _offload(instructions, job, work, context)
                 receipt.update(phase="pi", pi_started=time.time())
                 _record(record_path, receipt)
-                try:
-                    async with open_pi_session(model=MODEL, thinking="high", timeout=1200,
-                                               work_dir=work, ideas_only=is_idea,
-                                               image_output=work / "images") as pi:
-                        receipt["session_id"] = pi.session_id
+                retry = job.get("retry_diagnostic")
+                repair_allowed = not is_idea and isinstance(retry, str) and bool(retry.strip())
+                # Chat context can be inherited from an earlier creative/turn. A copied
+                # diagnostic is not permission for another paid turn on the new job.
+                if kind == "chat" or "retry_attempt_id" in job:
+                    repair_allowed = repair_allowed and job.get("retry_attempt_id") == key
+                requires_edit = False
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + MODEL_BUDGET
+                async with AsyncExitStack() as session:
+                    pi = await session.enter_async_context(open_pi_session(
+                        model=MODEL, thinking="high", timeout=MODEL_BUDGET, work_dir=work,
+                        ideas_only=is_idea, image_output=work / "images",
+                    ))
+                    receipt["session_id"] = pi.session_id
+                    for turn in range(1, (2 if repair_allowed else 1) + 1):
+                        if loop.time() >= deadline:
+                            raise ValueError("Исчерпано общее время Pi для попытки; новый ход не отправлен.")
+                        receipt.update(phase="pi", turns_started=turn)
                         _record(record_path, receipt)
-                        answer = await pi.ask(prompt)
-                except TimeoutError as error:
-                    raise ValueError("Pi не завершил ход за 20 минут.") from error
-                finally:
-                    receipt["pi_finished"] = time.time()
-                receipt["phase"] = "validate"
-                _record(record_path, receipt)
-                result = parse_result(answer, work, kind, mode)
-                if not is_idea and "reply" not in result:
-                    receipt["phase"] = "export"
+                        try:
+                            async with asyncio.timeout_at(deadline):
+                                answer = await pi.ask(prompt)
+                        except TimeoutError as error:
+                            raise ValueError("Pi не завершил работу за 20 минут.") from error
+                        finally:
+                            receipt["pi_finished"] = time.time()
+                        receipt.update(phase="validate", turns_confirmed=turn)
+                        _record(record_path, receipt)
+                        if not repair_allowed or turn == 2:
+                            await session.aclose()
+                        try:
+                            result = _checked(parse_result, _ENVELOPE_ERRORS, "result.json", answer, work, kind, mode)
+                            if not is_idea and "reply" not in result:
+                                receipt["phase"] = "export"
+                                _record(record_path, receipt)
+                                check = stage if turn == 1 else stage / "recheck"
+                                if turn != 1:
+                                    check.mkdir(mode=0o700)
+                                result = await _offload(self._stage, job, work, check, stage / "base-media",
+                                                        result, sources, previous, context["attachments"])
+                            if requires_edit and not isinstance(result, _Prepared):
+                                raise _AuthorRejection("Исправление материала не подтверждено.", "result.json")
+                            break
+                        except _AuthorRejection as error:
+                            receipt.setdefault("rejections", []).append({"turn": turn, "file": error.filename})
+                            if not repair_allowed or turn == 2:
+                                if turn == 2:
+                                    receipt["source_manifest"] = await _offload(_manifest, work / "source")
+                                raise
+                            requires_edit = receipt["phase"] == "export"
+                            prompt = (
+                                f"Локальная проверка текущей работы отказала: {error}\n"
+                                f"Исправь этот дефект в существующем {work}/source или в структуре результата. "
+                                "Сохрани замысел и остальные материалы. Это последний ход той же попытки. "
+                                "Проверь исправление тем же способом, что в брифе. Если есть result.json, "
+                                "обнови его: он имеет приоритет над ответом. Верни исправленный результат."
+                            )
+                if isinstance(result, _Prepared):
+                    receipt["phase"] = "publish"
                     _record(record_path, receipt)
-                    result = await _offload(self._finish, job, work, stage, attempt,
-                                            result, sources, previous, context["attachments"])
+                    result = await _offload(self._publish, key, attempt, result)
                 if "source" in result:
                     receipt["source_sha256"] = result["source"]["sha256"]
                     receipt["file_sha256"] = {f["name"]: f["sha256"] for f in result["files"]}
@@ -243,15 +399,15 @@ class PiExecutor:
             if digest(path) != item["sha256"]:
                 raise ValueError("Изменены байты оригинального вложения.")
 
-    def _finish(self, job: dict, work: Path, stage: Path, attempt: str,
-                result: dict, old_hashes: dict, previous: dict | None, originals: list) -> dict:
+    def _stage(self, job: dict, work: Path, stage: Path, base_media: Path,
+               result: dict, old_hashes: dict, previous: dict | None, originals: list) -> dict | _Prepared:
         mode = job["mode"]
         title, description = result["title"], result["description"]
         times = result.get("times", [])
         if job["kind"] == "creative" and mode == "carousel" and len(times) != len(job["idea"]["steps"]):
-            raise ValueError("Количество карточек не совпадает с заказанным сценарием.")
+            raise _AuthorRejection("Количество карточек не совпадает с заказанным сценарием.", "result.json")
         source = work / "source"
-        hashes = inventory(source)
+        hashes = _checked(inventory, _TREE_ERRORS, "source", source)
         # Original paths and hashes come from the frozen job or verified base, never author JSON.
         self._check_originals(work, originals)
         unchanged = previous is not None and hashes == old_hashes and times == previous["times"]
@@ -267,11 +423,17 @@ class PiExecutor:
         names = _media_names(mode, times)
         if unchanged:
             for name in names:
-                shutil.copyfile(stage / "base-media" / name, ready / name)
+                shutil.copyfile(base_media / name, ready / name)
         else:
             unpack(archive, stage / "export")
-            validate_dependencies(stage / "export/source")
-            _render_files(stage / "export/source", ready, mode, times)
+            _checked(validate_dependencies, _DEPENDENCY_ERRORS, "source/index.html", stage / "export/source")
+            try:
+                _render_files(stage / "export/source", ready, mode, times)
+            except ValueError as exc:
+                if len(exc.args) != 1 or not isinstance(exc.args[0], CompositionDiagnostic):
+                    raise
+                finding = exc.args[0]
+                raise _AuthorRejection(finding.repair_detail, f"source/{finding.source_file}") from exc
         sizes = [regular(ready / n, MAX_TREE) for n in names]
         if not all(sizes) or sum(sizes) > MAX_TREE:
             raise ValueError("Готовые файлы пусты или превышают допустимый размер.")
@@ -287,7 +449,11 @@ class PiExecutor:
                 for name in names:
                     bundle.write(ready / name, name)
             names.append("Материалы.zip")
-        prefix = "attempts/{}/{}".format(job["id"], attempt)
-        files = [self.objects.put(ready / n, f"{prefix}/files/{i}", n) for i, n in enumerate(names, 1)]
-        src = self.objects.put(archive, f"{prefix}/source", "source.zip")
-        return {"title": title, "description": description, "files": files, "source": src}
+        return _Prepared(title, description, tuple(ready / name for name in names), archive)
+
+    def _publish(self, key: str, attempt: str, prepared: _Prepared) -> dict:
+        prefix = f"attempts/{key}/{attempt}"
+        files = [self.objects.put(path, f"{prefix}/files/{i}", path.name)
+                 for i, path in enumerate(prepared.files, 1)]
+        src = self.objects.put(prepared.archive, f"{prefix}/source", "source.zip")
+        return {"title": prepared.title, "description": prepared.description, "files": files, "source": src}

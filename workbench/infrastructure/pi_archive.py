@@ -39,7 +39,7 @@ def _parts(name: str) -> tuple[str, ...]:
             or any(not part or part.startswith(".") or part == "node_modules" or ":" in part
                    or "\\" in part or "/" in part or not part.isprintable()
                    or len(part.encode()) > 255 for part in parts)):
-        raise ValueError("Недопустимый путь в архиве исходников.")
+        raise ValueError(f"Недопустимый путь в архиве исходников: {ascii(name)[:160]}.")
     if parts != ("export.json",) and not (parts[0] == "source" and len(parts) > 1):
         raise ValueError("Неизвестный элемент архива исходников.")
     return parts
@@ -55,6 +55,10 @@ def inventory(source: Path) -> dict[str, str]:
     while pending:
         with os.scandir(pending.pop()) as items:
             for entry in items:
+                # HyperFrames can create local check reports during the author's preview.
+                # These are disposable build inputs, not editable project resources.
+                if entry.name in {".hyperframes", "node_modules", ".git", ".gitignore", ".DS_Store"}:
+                    continue
                 path = Path(entry.path)
                 name = path.relative_to(source.parent).as_posix()
                 _parts(name)

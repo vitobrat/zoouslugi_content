@@ -36,10 +36,13 @@ def arguments(generation: Generation, slot: int, note: str = "", **kwargs) -> di
             "slot": slot, "note": note, **kwargs}
 
 
-def enqueue(repo: Repository, slot, kind: str, idea_id: str, context: dict, message: str | None = None) -> None:
+def enqueue(repo: Repository, slot, kind: str, idea_id: str, context: dict, message: str | None = None,
+            *, manual_retry: bool = False) -> None:
     """Atomically bind the next attempt to its slot and queue record."""
     creative = isinstance(slot, Creative)
     key = slot.queue()
+    if manual_retry:
+        context = {**context, "retry_attempt_id": key}
     repo.enqueue(Job(key, kind, idea_id, slot.id if creative else None, message,
                      {**context, "id": key, "kind": kind}, "queued"))
     if creative:
@@ -53,7 +56,8 @@ def schedule_chat(repo: Repository, idea_id: str, creative: Creative) -> None:
     turn = creative.pending()
     if turn:
         previous = repo.job(creative.attempt)
-        context = {k: v for k, v in previous.payload.items() if k not in {"messages", "base", "id", "kind"}}
+        context = {k: v for k, v in previous.payload.items()
+                   if k not in {"messages", "base", "id", "kind", "retry_diagnostic", "retry_attempt_id"}}
         enqueue(repo, creative, "chat", idea_id, {**context, "note": turn["text"]}, turn["id"])
 
 
@@ -156,7 +160,7 @@ class Workbench:
             if old.message_id:
                 slot.message(old.message_id)["status"] = "queued"
             enqueue(repo, slot, old.kind, old.idea_id,
-                    {**old.payload, "retry_diagnostic": slot.error}, old.message_id)
+                    {**old.payload, "retry_diagnostic": slot.error}, old.message_id, manual_retry=True)
 
         await self.command(key, fingerprint("retry", kind, owner), admit)
 

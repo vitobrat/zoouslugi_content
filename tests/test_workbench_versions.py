@@ -161,6 +161,8 @@ def test_partial_object_upload_does_not_publish_incomplete_edit(tmp_path):
         command(client, path + "/retry", retry)
         edited = version_count(client, path, 2)
         assert select(edited, edited["current_id"])["parent_id"] == original
+        retried = studio.executor.calls_of("chat")[-1].job
+        assert retried["retry_attempt_id"] == retried["id"] and retried["retry_diagnostic"]
         assert sum(m["id"] == mid for m in edited["messages"]) == 1
         assert len(studio.executor.calls_of("chat")) == 2 and len(studio.executor.calls_of("creative")) == 4
 

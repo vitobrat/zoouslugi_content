@@ -27,7 +27,7 @@ export function RequestResult({ request, preparingVideo, prepareDisabled, onVide
         <span className="muted small">{formatStartedAt(request.startedAt)}</span>
       </div>
       <details className="brief-details" open>
-        <summary>Исходный запрос{request.mode === "video" ? " · Видео" : ""}</summary>
+        <summary>Исходный запрос{request.mode === "video" ? " · Видео" : request.mode === "carousel" ? " · Карусель" : ""}</summary>
         <p id="brief" className="preserve-lines">{request.text}</p>
         {request.attachments.length > 0 && (
           <p id="context" className="muted small">

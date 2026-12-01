@@ -18,5 +18,5 @@ export interface ContentRequestResource extends RequestSummaryResource {
 export interface SubmitRequestResource {
   id: string;
   text: string;
-  mode: "auto" | "video";
+  mode: "auto" | "carousel" | "video";
 }

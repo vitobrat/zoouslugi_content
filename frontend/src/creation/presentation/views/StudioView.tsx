@@ -59,7 +59,7 @@ export function StudioView() {
           <h1 id="workspace-title">Что подготовить?</h1>
           <RequestStatus connection={connection} activeRequest={activeRequest} sending={sending} />
         </div>
-        <p className="workspace-description">Карусель, ролик или текст — расскажите Pi, что нужно.</p>
+        <p className="workspace-description">Выберите формат и расскажите Pi, что нужно подготовить.</p>
       </section>
       <RequestComposer
         text={text}

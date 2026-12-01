@@ -37,7 +37,7 @@ function initialSession() {
       pending: null,
       selectedId: "",
       draftText: "",
-      draftMode: "auto" as const,
+      draftMode: "carousel" as const,
       restoredAttachmentNames: [] as string[],
       storageBlocked: true,
       errors: [new Error(error instanceof Error
@@ -155,6 +155,7 @@ export const useCreationStore = create<CreationState>()((set, get) => {
     set({
       pending: null,
       draftText: "",
+      draftMode: entity.mode === "video" ? "video" : "carousel",
       attachments: [],
       restoredAttachmentNames: [],
       selectedId: entity.id,
@@ -193,7 +194,7 @@ export const useCreationStore = create<CreationState>()((set, get) => {
         report(error);
         return;
       }
-      set({ pending: null, draftText: "", draftMode: "auto", attachments: [],
+      set({ pending: null, draftText: "", draftMode: "carousel", attachments: [],
         restoredAttachmentNames: [], validationError: "", errors: [],
         notice: "Новый черновик. Если прежний запрос был принят, он появится в истории." });
       persistDraft();

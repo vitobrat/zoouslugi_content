@@ -29,7 +29,7 @@ export class RequestSessionStorage {
     if (!isRecord(value) || typeof value.requestId !== "string"
       || !/^[0-9a-f-]{36}$/iu.test(value.requestId)
       || typeof value.text !== "string"
-      || (value.mode !== "auto" && value.mode !== "video")
+      || (value.mode !== "auto" && value.mode !== "video" && value.mode !== "carousel")
       || !Array.isArray(value.fingerprints)) {
       throw new Error("Не удалось прочитать сохранённую попытку отправки. Не отправляем запрос повторно.");
     }
@@ -61,10 +61,10 @@ export class RequestSessionStorage {
   readDraft(): SavedDraft {
     const raw = sessionStorage.getItem(draftKey);
     const value: unknown = raw ? JSON.parse(raw) : null;
-    if (!isRecord(value)) return { text: "", mode: "auto", attachmentNames: [] };
+    if (!isRecord(value)) return { text: "", mode: "carousel", attachmentNames: [] };
     return {
       text: typeof value.text === "string" ? value.text : "",
-      mode: value.mode === "video" ? "video" : "auto",
+      mode: value.mode === "video" ? "video" : "carousel",
       attachmentNames: Array.isArray(value.attachmentNames)
         ? value.attachmentNames.filter((name): name is string => typeof name === "string")
         : [],

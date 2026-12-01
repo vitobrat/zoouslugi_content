@@ -29,7 +29,7 @@ export class RequestAssembler {
       finishedAt: resource.finished ?? null,
       answer: resource.answer || "",
       caption: resource.caption || "",
-      mode: resource.mode === "video" ? "video" : "auto",
+      mode: resource.mode === "video" || resource.mode === "carousel" ? resource.mode : "auto",
       attachments: (resource.attachments || []).map((item) => ({
         name: item.name, size: item.size, sha256: item.sha256 ?? "",
       })),

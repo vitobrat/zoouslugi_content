@@ -20,9 +20,10 @@ RESULT_SUFFIXES = frozenset({
 
 
 class Mode(str, Enum):
-    """The requested result: automatic selection or a finished video."""
+    """The requested format, including automatic selection for legacy briefs."""
 
     AUTO = "auto"
+    CAROUSEL = "carousel"
     VIDEO = "video"
 
 

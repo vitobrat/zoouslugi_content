@@ -1,4 +1,4 @@
-export type RequestMode = "auto" | "video";
+export type RequestMode = "auto" | "carousel" | "video";
 
 /** Content fingerprints make retries independent of browser File identities. */
 export interface AttachmentFingerprint {

@@ -74,6 +74,18 @@ export function RequestComposer({
         if (!uploadsLocked) onFilesAdded(Array.from(event.dataTransfer.files));
       }}
     >
+      <fieldset className="format-picker" disabled={inputLocked}>
+        <legend className="field-label">Формат</legend>
+        <div className="format-options">
+          {(["carousel", "video"] as const).map((format) => (
+            <label key={format}>
+              <input className="visually-hidden" type="radio" name="mode" value={format}
+                checked={mode === format} onChange={() => onModeChanged(format)} />
+              <span>{format === "carousel" ? "Карусель" : "Видео"}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <label className="field-label" htmlFor="prompt">Запрос для Pi</label>
       <textarea
         ref={inputRef}
@@ -82,29 +94,12 @@ export function RequestComposer({
         required
         maxLength={32000}
         rows={5}
-        placeholder="Например: сделай карусель для специалистов, чтобы они зарегистрировались на ЗооУслугах"
+        placeholder={isVideo ? "Например: короткий ролик для специалистов о поиске клиентов" :
+          "Например: карусель для специалистов о поиске клиентов"}
         value={text}
         disabled={inputLocked}
-        aria-describedby="request-hint"
         onChange={(event) => onTextChanged(event.target.value)}
       />
-      <div className="format-row">
-        <p id="request-hint" className="muted small">
-          Опишите задачу. Pi подготовит ответ или готовые материалы.
-        </p>
-        <label className="video-toggle">
-          <input
-            id="mode"
-            type="checkbox"
-            role="switch"
-            checked={isVideo}
-            disabled={inputLocked}
-            onChange={(event) => onModeChanged(event.target.checked ? "video" : "auto")}
-          />
-          <span className="toggle-track" aria-hidden="true"><span /></span>
-          <span>Видео / Reel <span className="muted small">MP4</span></span>
-        </label>
-      </div>
       <div className="uploads">
         <div className="upload-heading">
           <label htmlFor="uploads" className="field-label">Прикрепить файлы</label>

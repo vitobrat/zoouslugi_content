@@ -24,7 +24,7 @@ class ContentRequestModel(Base):
     __tablename__ = "content_requests"
     __table_args__ = (
         CheckConstraint("status IN ('running', 'done', 'failed')", name="valid_status"),
-        CheckConstraint("mode IN ('auto', 'video')", name="valid_mode"),
+        CheckConstraint("mode IN ('auto', 'carousel', 'video')", name="valid_mode"),
         CheckConstraint(
             "(status = 'running' AND finished IS NULL) OR "
             "(status <> 'running' AND finished IS NOT NULL)",

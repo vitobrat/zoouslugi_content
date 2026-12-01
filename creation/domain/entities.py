@@ -133,3 +133,8 @@ class ContentRequest:
     def _validate_result(brief: Brief, result: CreationResult) -> None:
         if brief.mode is Mode.VIDEO and not result.has_video:
             raise DomainError("Pi не создал итоговый файл MP4.")
+        if brief.mode is Mode.CAROUSEL and not any(
+            name.lower().endswith(".png") and name[:-4].isascii() and name[:-4].isdigit()
+            for name in result.files
+        ):
+            raise DomainError("Pi не создал PNG-карточки карусели.")

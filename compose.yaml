@@ -81,6 +81,7 @@ services:
       <<: *app-env
       PI_EPHEMERAL_CODEX_IMAGES: "1"
     init: true
+      PI_RENDER_SLOTS: "${PI_RENDER_SLOTS:-2}"
     shm_size: 1gb
     security_opt:
       - no-new-privileges:true

@@ -1,0 +1,134 @@
+name: pi-studio
+
+x-base: &base
+  platform: linux/amd64
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777"]
+
+x-web-image: &web-image
+  image: pi-studio-web:${PI_IMAGE_TAG:-local}
+  build:
+    context: .
+    target: web
+
+x-app-env: &app-env
+  PI_STUDIO_DATA: /app/data
+  PI_MINIO_ENDPOINT: minio:9000
+  PI_MINIO_BUCKET: ${PI_MINIO_BUCKET:-pi-studio}
+  PI_MINIO_SECURE: "false"
+  PI_MINIO_ACCESS_KEY_FILE: /run/secrets/app_id
+  PI_MINIO_SECRET_KEY_FILE: /run/secrets/app_key
+  PI_LEGACY_READONLY: "1"
+
+services:
+  minio:
+    <<: *base
+    image: pi-studio-minio:${PI_IMAGE_TAG:-local}
+    build:
+      context: .
+      target: minio
+    environment:
+      HOME: /tmp
+      MINIO_BROWSER: "off"
+      MINIO_UPDATE: "off"
+    networks: [objects]
+    volumes: [object_data:/objects]
+    secrets: [root_id, root_key]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /minio/health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3; head -n1 <&3 | grep -Eq '^HTTP/[0-9.]+ 200 '"]
+      interval: 5s
+      timeout: 5s
+      retries: 25
+
+  storage-init:
+    <<: [*base, *web-image]
+    command: ["python", "/opt/deploy/storage-init.py"]
+    environment:
+      PI_MINIO_BUCKET: ${PI_MINIO_BUCKET:-pi-studio}
+    secrets: [root_id, root_key, app_id, app_key]
+    depends_on:
+      minio: {condition: service_healthy}
+    networks: [objects]
+
+  web:
+    <<: [*base, *web-image]
+    environment: *app-env
+    ports: ["127.0.0.1:${PI_PORT:-8000}:8000"]
+    secrets: [app_id, app_key]
+    volumes: [studio_data:/app/data]
+    init: true
+    networks: [default, objects]
+    depends_on:
+      storage-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8000; printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3; head -n1 <&3 | grep -Eq '^HTTP/[0-9.]+ 200 '"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  worker:
+    <<: *base
+    image: pi-studio-worker:${PI_IMAGE_TAG:-local}
+    build:
+      context: .
+      target: worker
+    environment:
+      <<: *app-env
+      PI_EPHEMERAL_CODEX_IMAGES: "1"
+    init: true
+    shm_size: 1gb
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/worker-seccomp.json
+      - apparmor=unconfined
+      - systempaths=unconfined
+    volumes:
+      - studio_data:/app/data
+      - pi_auth:/home/studio/.pi/agent
+      - codex_auth:/home/studio/.codex
+      - type: bind
+        source: ${PI_MATERIALS:-./.runtime/server-materials}/rules
+        target: /zoouslugi_ai_rules
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PI_MATERIALS:-./.runtime/server-materials}/skills
+        target: /home/studio/.agents/skills
+        read_only: true
+        bind: {create_host_path: false}
+    secrets: [app_id, app_key]
+    networks: [default, objects]
+    depends_on:
+      web: {condition: service_healthy}
+    stop_grace_period: 60s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "/opt/deploy/worker-ready.py"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  archive:
+    <<: [*base, *web-image]
+    profiles: [maintenance]
+    network_mode: none
+    volumes: [studio_data:/app/data, object_data:/objects]
+
+networks:
+  objects: {internal: true}
+volumes:
+  studio_data:
+  object_data:
+  pi_auth:
+  codex_auth:
+secrets:
+  root_id: {file: "${PI_SECRETS:-./.runtime/server-secrets}/root_id"}
+  root_key: {file: "${PI_SECRETS:-./.runtime/server-secrets}/root_key"}
+  app_id: {file: "${PI_SECRETS:-./.runtime/server-secrets}/app_id"}
+  app_key: {file: "${PI_SECRETS:-./.runtime/server-secrets}/app_key"}

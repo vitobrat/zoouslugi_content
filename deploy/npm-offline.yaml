@@ -1,0 +1,16 @@
+x-offline-npm: &offline-npm
+  additional_contexts:
+    seeded-npm: ${PI_NPM_INPUTS:?set path to clean npm cache bundle}
+  args:
+    NPM_CACHE_SOURCE: seeded-npm
+    CLI_BUILD: ${PI_CLI_BUILD:-tools-offline}
+    RENDER_BUILD: ${PI_RENDER_BUILD:-render-offline}
+services:
+  web:
+    build: *offline-npm
+  worker:
+    build: *offline-npm
+  storage-init:
+    build: *offline-npm
+  archive:
+    build: *offline-npm

@@ -1,0 +1,8 @@
+services:
+  minio:
+    build:
+      target: minio-prebuilt
+      additional_contexts:
+        minio-artifact: ${PI_MINIO_ARTIFACT:?set producer output directory}
+      args:
+        MINIO_SHA256: ${PI_MINIO_SHA256:?set trusted producer checksum}

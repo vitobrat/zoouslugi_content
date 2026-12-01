@@ -3,16 +3,12 @@ import { formatStartedAt } from "../format";
 
 interface RequestResultProps {
   request: ContentRequest;
-  preparingVideo: boolean;
-  prepareDisabled: boolean;
-  onVideoRequested: () => void;
 }
 
 /** Renders approved artifact URLs as media, never interpreting the answer as HTML. */
-export function RequestResult({ request, preparingVideo, prepareDisabled, onVideoRequested }: RequestResultProps) {
+export function RequestResult({ request }: RequestResultProps) {
   const images = request.images();
   const videos = request.videos();
-  const canPrepareVideo = request.canPrepareVideo();
   const answer = request.answer || (request.isRunning()
     ? "Pi готовит ответ. Можно закрыть страницу и вернуться позже."
     : "Ответ не содержит текста.");
@@ -65,18 +61,6 @@ export function RequestResult({ request, preparingVideo, prepareDisabled, onVide
             </figure>
           ))}
         </section>
-      )}
-      {canPrepareVideo && (
-        <div className="remix">
-          <button
-            id="remix"
-            type="button"
-            className="button-secondary"
-            disabled={prepareDisabled}
-            onClick={onVideoRequested}
-          >{preparingVideo ? "Прикрепляем карточки…" : "Сделать ролик из этой карусели"}</button>
-          <p className="muted small">Карточки попадут в новый запрос. Генерация начнётся только после отправки.</p>
-        </div>
       )}
       {request.caption && (
         <details id="captionBox" className="caption-box" open>

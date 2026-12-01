@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from pi_runtime.sandbox import controlled_process, sandbox_command
+from pi_runtime.render_error import describe
 
 
 def verify_video(path: Path) -> None:
@@ -27,22 +28,24 @@ def verify_video(path: Path) -> None:
         raise ValueError("Нужен воспроизводимый MP4 с видеодорожкой H.264.")
 
 
-def render(source: Path, destination: Path) -> None:
-    """Publish the video only after both native check and render succeed."""
-    if destination.suffix.lower() != ".mp4":
+def _process(source: Path, destination: Path | None) -> None:
+    if destination is not None and destination.suffix.lower() != ".mp4":
         raise ValueError("Укажите имя выходного файла с расширением .mp4.")
     digest = hashlib.sha256((source / "index.html").read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="pi-video-") as directory:
         work = Path(directory)
         shutil.copytree(source, work / "source", ignore=shutil.ignore_patterns(".hyperframes", "node_modules"))
-        for operation, timeout in (("check", 170), ("render", 620)):
+        operations = (("check", 170),) if destination is None else (("check", 170), ("render", 620))
+        for operation, timeout in operations:
             (work / "request.json").write_text(json.dumps({
                 "version": 1, "source_digest": digest, "format": "video", "operation": operation,
             }))
             controlled_process(sandbox_command(work, ["/node", "/app/renderer/native.mjs"]), timeout=timeout)
             result = json.loads((work / "result.json").read_text())
             if not result["ok"]:
-                raise ValueError(f"{operation}: {json.dumps(result, ensure_ascii=False)[:12000]}")
+                raise ValueError(describe(operation, result))
+        if destination is None:
+            return
         encoded = work / "artifacts/video.mp4"
         verify_video(encoded)
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -55,9 +58,17 @@ def render(source: Path, destination: Path) -> None:
             temp.unlink(missing_ok=True)
 
 
+def render(source: Path, destination: Path) -> None:
+    """Publish the video only after both native check and render succeed."""
+    _process(source, destination)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    parser.add_argument("destination", type=Path)
+    parser.add_argument("destination", nargs="?", type=Path)
+    parser.add_argument("--check-only", action="store_true", help="Run the same video checks without encoding.")
     args = parser.parse_args()
-    render(args.source, args.destination)
+    if args.check_only == (args.destination is not None):
+        parser.error("Provide either an output file or --check-only.")
+    _process(args.source, args.destination)

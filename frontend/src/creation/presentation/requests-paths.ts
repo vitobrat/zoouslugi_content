@@ -1,4 +1,4 @@
-/** The studio has one routed workspace, not a chat or an idea-planning flow. */
+/** Keeps the legacy request history addressable without synthesizing generations. */
 export const requestsPaths = {
-  studio: () => "/",
+  studio: () => "/requests",
 } as const;

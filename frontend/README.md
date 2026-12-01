@@ -1,49 +1,51 @@
-# Pi Content Studio frontend
+# Pi-студия: интерфейс
 
-Single-user React/TypeScript workspace for local content requests. No chat, idea
-selection, publishing, or model calls are implemented in the browser.
+Один бриф — одна запись на главной. Внутри генерации — десять текстовых идей; у каждой идеи свои четвёрки креативов. Версии материала, исходный результат и переписка принадлежат конкретному креативу.
 
-## Run
+## Маршруты
 
-Use Node.js 20.19+ or 22.12+. Install dependencies with `npm install`, then run
-`npm run dev`. `npm run build` performs TypeScript checking and writes `dist/`.
-The backend should serve `dist/` on the same origin in production.
+| Адрес | Экран |
+|---|---|
+| `#/` | Все генерации, создание и переход к предыдущим работам |
+| `#/generations/new` | Формат, бриф и необязательные исходники |
+| `#/generations/:id` | Бриф и обновляемый список идей |
+| `#/ideas/:id` | Сценарий, редактура, переработка, заказ и просмотр четвёрок |
+| `#/creatives/:id` | Материал, скачивание, просмотр версий, возврат к оригиналу и чат |
+| `#/requests` | Архив: только просмотр прежних запросов и скачивание файлов |
 
-For Vite development, copy `.env.example` to `.env.local` and set `PI_API_TARGET`
-to the local backend address (default `http://127.0.0.1:8194`). The proxy preserves
-the browser's Host and Origin for the backend's local UI check.
+Адреса после `#` обрабатывает React Router. Серверу не нужен SPA fallback: при перезагрузке он получает запрос корневого HTML.
 
-`VITE_API_BASE_URL` is empty by default: API and artifact URLs are same-origin.
-`VITE_REQUESTS_ENDPOINT_PATH` defaults to `/api/v1/requests`. All HTTP requests
-include `X-Pi-UI: 1`. Uploads use `/with-files`, with multipart fields `id`, `text`,
-`mode`, and repeated `files`.
+## Разработка
 
-## Boundaries
+Из корня проекта в активной `.venv`: `npm --prefix frontend ci`, затем `npm --prefix frontend run dev`. Команда `npm --prefix frontend run build` проверяет TypeScript и создаёт `frontend/dist`. Настройки Vite-прокси — в `.env.example`; `PI_API_TARGET` по умолчанию указывает на `http://127.0.0.1:8194`. Запросы нового пути и файлы версий открываются с текущего origin.
 
-- `src/creation/domain`: immutable request projections, artifacts, explicit submit
-  intent, and browser-independent upload metadata validation.
-- `src/creation/application`: one Zustand context store owns all gateway and
-  assembler calls, polling, selection, submission, and carousel-to-video draft
-  preparation. It imports no React.
-- `src/creation/infrastructure`: axios gateway, raw API resources, assembler,
-  browser file hashing, and session persistence.
-- `src/creation/presentation`: one routed smart view and prop-only components.
-- `src/shared`: the HTTP base classes and application shell.
+`src/workbench/` содержит проекции, преобразование ответов API, Zustand-хранилище и экраны нового пути. `src/creation/` сохраняет старую модель и доступ к `/api/v1/requests`. Браузер не вызывает Pi.
 
-## Retry and recovery
+## Обновление и восстановление
 
-The pending UUID and SHA-256 fingerprints are saved to `sessionStorage` before
-POST. Double clicks are blocked synchronously. An uncertain response is recovered
-with GET; no timer or interceptor repeats POST. An explicit retry first checks the
-original UUID, then can send only the same text, mode, files, and UUID. Files need
-to be selected again after a reload; browsers do not persist their bytes.
-Accepted requests clear the draft. History, result selection, and draft text/mode
-are restored within the browser tab.
+Открытые списки и страницы перечитываются через GET чаще при активной работе. Вкладки версий меняют только просмотр; действие «Вернуться к оригиналу» меняет текущую версию на сервере. Плеер и выбранная карточка сохраняются при опросе той же версии.
 
-Polling is sequential and deduplicated: 2 seconds while a request runs, 3 seconds
-when disconnected or recovering an uncertain submission, and 10 seconds when
-idle. Selection guards prevent a slower response replacing another result.
-Video elements have stable request/file keys, so polling does not restart playback.
+Журнал IndexedDB общий для вкладок одного origin. Перед выделением UUID под Web Lock проверяются незавершённая команда и ID последнего завершённого действия по тому же адресу. Это защищает и от клика из другого окна, где ещё открыта прежняя форма. Незавершённые команды содержат точные данные и исходные файлы. После принятия или окончательного отказа в журнале остаётся только маркер завершения, без брифа и вложений.
 
-Carousel-to-video preparation downloads up to eight numbered PNG files and fills
-a new video draft. It never submits that draft automatically.
+При потере ответа новая вкладка может восстановить отправку чтением. Если этого недостаточно, «Проверить и повторить» использует неизменённые данные и тот же UUID. Таймер не повторяет POST. При окончательном отказе ввод возвращается в форму. Четвёрка отправляется с `expected_revision`; при `409` интерфейс перечитывает идею и сохраняет замечание до следующего ручного решения. Для защиты записи нужны IndexedDB и Web Locks (HTTPS или localhost).
+
+После сборки `node frontend/tests/recovery.mjs` из корня запускает отдельные проверки через Chromium с локальным HTTP-имитатором, без Pi, MinIO и реальных данных: пара вкладок заказывает генерацию и четвёрку, новая вкладка восстанавливает потерянный ответ, отказ `422` разблокирует бриф, `409` обновляет редакцию, ошибочная выборка файлов блокирует отправку.
+
+## Опоры для браузерной приёмки
+
+Имена ниже — значения `data-testid`. У повторяемых строк и карточек есть `data-id`, у идей и креативов — `data-slot` (с единицы) и `data-status`.
+
+| Действие | Селекторы |
+|---|---|
+| Создать генерацию | `new-generation`, `mode-carousel` / `mode-video`, `brief-input`, `source-files`, `submit-generation` |
+| Подсказка о входе на главной и в форме брифа | `runtime-notice`, `pi-login-hint`, `codex-login-hint`; только при явном `missing` из `GET /api/v1/runtime`. Проверка повторяется при возврате фокуса в окно. |
+| Открыть идею до окончания генерации | `generation-row`, `ideas-progress`, `idea-row` |
+| Править, переработать, повторить, удалить | `edit-idea`, `idea-title-input`, `idea-description-input`, `idea-step-input`, `save-idea`; `revise-idea`, `revision-note`, `submit-revision`; `retry-idea`, `delete-idea` |
+| Заказать и открыть четвёрку | `batch-note`, `generate-batch`, `batch`, `creative-tile`, `open-creative` |
+| Управлять креативом | `favorite` (`aria-pressed`), `rename-creative`, `creative-title-input`, `save-creative-title`, `retry-creative`, `delete-creative` |
+| Проверить версию и файлы | `version-tab` (`data-number`, `data-current`, `data-original`), `result-gallery` (`data-version-id`), `slide-thumb`, `slide-image`, `slide-position`, `next-slide`, `result-video`, `version-description`, `download`, `restore-original` |
+| Проверить очередь | `chat-input`, `send-message`, `chat-message` (`data-id`, `data-status`) |
+| Восстановить неподтверждённый запрос | `pending-command` → кнопка «Проверить и повторить» |
+| Открыть старый файл | `legacy-requests` → `#history`, `#result`, `#links a` |
+
+Например: `getByTestId("creative-tile").filter({has: ...})` или `[data-testid="creative-tile"][data-id="…"]`; внутри плитки есть свои `favorite` и `download`. Для файлов конкретной версии ограничьте поиск контейнером `result-gallery`. Удаление запрашивает подтверждение в браузерном диалоге.

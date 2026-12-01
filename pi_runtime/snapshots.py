@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from pi_runtime.sandbox import controlled_process, sandbox_command
+from pi_runtime.render_error import describe
 
 
 def export(source: Path, output: Path, times: list[float]) -> None:
@@ -27,7 +28,7 @@ def export(source: Path, output: Path, times: list[float]) -> None:
             controlled_process(sandbox_command(work, ["/node", "/app/renderer/native.mjs"]), timeout=180)
             result = json.loads((work / "result.json").read_text())
             if not result["ok"]:
-                raise ValueError(f"{operation}: {json.dumps(result, ensure_ascii=False)[:12000]}")
+                raise ValueError(describe(operation, result))
         for index, timestamp in enumerate(times, 1):
             name = f"{timestamp:.3f}".rstrip("0").rstrip(".")
             shutil.copyfile(work / "artifacts/frames" / f"at-{name}s.png", output / f"{index:02}.png")

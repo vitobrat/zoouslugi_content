@@ -39,17 +39,21 @@ class LocalUISecurityMiddleware:
             await send(message)
 
         headers = Headers(scope=scope)
-        if scope["method"] == "POST":
+        if scope["method"] in {"POST", "PATCH", "DELETE", "PUT"}:
             host = headers.get("host")
+            scheme = scope["scheme"]
             if (
-                headers.get("origin") != f"http://{host}"
+                headers.get("origin") != f"{scheme}://{host}"
                 or headers.get("x-pi-ui") != "1"
             ):
                 await JSONResponse(
                     {"detail": "Запрос должен исходить из интерфейса Pi."}, status_code=403,
                 )(scope, receive, secured_send)
                 return
-            if scope["path"].rstrip("/") == UPLOAD_ROUTE:
+            path = scope["path"].rstrip("/")
+            if path == UPLOAD_ROUTE or (
+                path == "/api/v1/generations" and "multipart/" in headers.get("content-type", "").lower()
+            ):
                 length = headers.get("content-length", "")
                 if not length.isascii() or not length.isdecimal() or len(length) > 12:
                     await JSONResponse(

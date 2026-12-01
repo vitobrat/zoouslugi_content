@@ -9,9 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main(command: str) -> None:
+    """Mount only the caller's assigned attempt and public authoring resources."""
     output = os.environ.get("PI_STUDIO_IMAGE_DIR")
-    work = Path(output).parent if output else ROOT / "data/pi-manual"
-    if work.resolve() != work or not work.is_relative_to(ROOT / "data") or work == ROOT / "data":
+    assigned = os.environ.get("PI_STUDIO_WORK_DIR")
+    work = Path(assigned) if assigned else Path(output).parent if output else ROOT / "data/pi-manual"
+    if (work.resolve() != work or (assigned and not work.is_dir())
+            or (not assigned and (not work.is_relative_to(ROOT / "data") or work == ROOT / "data"))):
         raise ValueError("Invalid Pi work directory.")
     work.mkdir(parents=True, exist_ok=True)
     binary = shutil.which("bwrap") or ROOT / ".runtime/bubblewrap/usr/bin/bwrap"
@@ -50,7 +53,13 @@ def main(command: str) -> None:
             args.extend(["--symlink", f"/opt/npm/bin/{name}-cli.js", f"/usr/local/bin/{name}"])
     args.extend(["--bind", str(work), str(work), "--chdir", str(ROOT), "--",
                  "/bin/bash", "--noprofile", "--norc", "-c", command])
-    os.execv(binary, args)
+    # This script runs via python -I; do not import from the user's work tree.
+    sys.path.insert(0, str(ROOT))
+    from pi_runtime.render_slots import render_slot
+
+    with render_slot() as fd:
+        os.set_inheritable(fd, True)
+        os.execv(binary, [args[0], "--sync-fd", str(fd), *args[1:]])
 
 
 if __name__ == "__main__":

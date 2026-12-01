@@ -9,12 +9,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize("context", ["creation", "workbench"])
 @pytest.mark.parametrize("layer,allowed", [
     ("domain", {"domain"}),
     ("application", {"domain", "application"}),
 ])
-def test_inner_layers_do_not_import_web_persistence_or_author_runtime(layer, allowed):
-    for path in (ROOT / "creation" / layer).rglob("*.py"):
+def test_inner_layers_do_not_import_web_persistence_or_author_runtime(context, layer, allowed):
+    for path in (ROOT / context / layer).rglob("*.py"):
         package = ".".join(path.parent.relative_to(ROOT).parts)
         modules = []
         for node in ast.walk(ast.parse(path.read_text())):
@@ -26,6 +27,6 @@ def test_inner_layers_do_not_import_web_persistence_or_author_runtime(layer, all
         for module in modules:
             parts = module.split(".")
             assert parts[0] not in {"fastapi", "starlette", "pydantic", "sqlalchemy", "alembic",
-                                    "sqlite3", "pi_runtime"}, (path, module)
-            if parts[0] == "creation":
+                                    "sqlite3", "pi_runtime", "minio"}, (path, module)
+            if parts[0] in {"creation", "workbench"}:
                 assert parts[1] in allowed, (path, module)

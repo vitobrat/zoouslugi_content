@@ -32,7 +32,12 @@ def _process(source: Path, destination: Path | None) -> None:
     if destination is not None and destination.suffix.lower() != ".mp4":
         raise ValueError("Укажите имя выходного файла с расширением .mp4.")
     digest = hashlib.sha256((source / "index.html").read_bytes()).hexdigest()
-    with tempfile.TemporaryDirectory(prefix="pi-video-") as directory:
+    scratch = None
+    if destination is not None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not destination.parent.resolve().is_relative_to(source.resolve()):
+            scratch = destination.parent
+    with tempfile.TemporaryDirectory(prefix="pi-video-", dir=scratch) as directory:
         work = Path(directory)
         shutil.copytree(source, work / "source", ignore=shutil.ignore_patterns(".hyperframes", "node_modules"))
         operations = (("check", 170),) if destination is None else (("check", 170), ("render", 620))
@@ -48,7 +53,6 @@ def _process(source: Path, destination: Path | None) -> None:
             return
         encoded = work / "artifacts/video.mp4"
         verify_video(encoded)
-        destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
             temp = Path(handle.name)
         try:

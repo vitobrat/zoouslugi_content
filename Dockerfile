@@ -113,9 +113,11 @@ RUN --mount=type=bind,from=npm-cache,target=/seed,rw npm ci --omit=dev --offline
 
 FROM ${RENDER_BUILD} AS worker
 COPY renderer/ renderer/
+ARG BROWSER_TIMING=standard
+RUN python renderer/configure-emulated-browser.py "$BROWSER_TIMING"
 RUN apt-get update && npm run setup-renderer && rm -rf /var/lib/apt/lists/* .runtime/*.deb \
     && chrome="$(node -p "require('./.runtime/browser.json').relativePath")" \
-    && "$chrome" --version && test -x node_modules/@ffprobe-installer/linux-x64/ffprobe
+    && "$chrome" --version && chmod 0755 node_modules/@ffprobe-installer/linux-x64/ffprobe
 COPY --from=tools /opt/studio-cli /opt/studio-cli
 COPY content_skills/ content_skills/
 COPY brand_assets/ brand_assets/
@@ -125,4 +127,5 @@ COPY deploy/worker-ready.py /opt/deploy/
 RUN install -d -o studio -g studio -m 700 /home/studio/.pi/agent /home/studio/.codex
 COPY --from=code /app/ /app/
 USER studio
+RUN node_modules/@ffprobe-installer/linux-x64/ffprobe -version >/dev/null
 CMD ["python", "-m", "workbench.worker"]

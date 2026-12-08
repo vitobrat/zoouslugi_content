@@ -9,5 +9,5 @@ elif [[ $# != 0 ]]; then
     echo "Usage: scripts/server-up.sh [--build]" >&2
     exit 2
 fi
-docker compose up -d --wait --wait-timeout 240
+docker compose up -d --wait --wait-timeout "${PI_WAIT_SECONDS:-240}"
 docker compose ps -a

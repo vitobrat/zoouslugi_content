@@ -42,6 +42,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 25
+      start_period: ${PI_START_PERIOD:-15s}
 
   storage-init:
     <<: [*base, *web-image]
@@ -69,7 +70,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-      start_period: 15s
+      start_period: ${PI_START_PERIOD:-15s}
 
   worker:
     <<: *base
@@ -77,11 +78,13 @@ services:
     build:
       context: .
       target: worker
+      args:
+        BROWSER_TIMING: ${PI_BROWSER_TIMING:-standard}
     environment:
       <<: *app-env
       PI_EPHEMERAL_CODEX_IMAGES: "1"
-    init: true
       PI_RENDER_SLOTS: "${PI_RENDER_SLOTS:-2}"
+    init: true
     shm_size: 1gb
     security_opt:
       - no-new-privileges:true
@@ -113,7 +116,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-      start_period: 15s
+      start_period: ${PI_START_PERIOD:-15s}
 
   archive:
     <<: [*base, *web-image]

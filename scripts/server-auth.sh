@@ -9,7 +9,7 @@ case "${1:-check}" in
     codex-logout) exec docker compose exec -w /tmp worker codex logout ;;
     check)
         rc=0
-        if docker compose exec -T -w /tmp worker pi auth check --provider openai-codex >/dev/null 2>&1; then
+        if docker compose exec -T -w /tmp worker pi auth check --provider openai-codex --no-refresh >/dev/null 2>&1; then
             echo "Pi openai-codex: ready"
         else
             echo "Pi not ready: scripts/server-auth.sh pi-login"; rc=1

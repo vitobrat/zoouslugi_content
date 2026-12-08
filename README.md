@@ -2,6 +2,8 @@
 
 **[Открыть локальную студию](http://127.0.0.1:8000/)** · [Установка на Linux-сервер с Docker](docs/server-deployment.md) · [Запуск из исходников](docs/local-workbench.md).
 
+**Windows + Ubuntu в WSL2:** Docker Desktop должен работать с интеграцией для Ubuntu. Из каталога этой студии команда `docker version` должна показывать раздел **Server**, а `docker compose ps` — контейнеры проекта `pi-studio`. Для запуска уже настроенной установки выполните `docker compose up -d --wait`. Открывайте `http://127.0.0.1:8000/` прямо в браузере Windows; для этого варианта не нужны QEMU, отдельная Linux-VM или SSH-туннель. Для первого входа в подписку из той же папки выполните `scripts/server-auth.sh pi-login` и `scripts/server-auth.sh codex-login`.
+
 Для переноса одним файлом из закоммиченной версии выполните `scripts/package-server.sh /путь/pi-content-studio.tar.gz`. Архив содержит исходники и проверяемый комплект материалов, без учётных данных и пользовательских работ. Передайте архив и соседний `.sha256` на сервер. В новом пустом каталоге выполните `sha256sum -c pi-content-studio.tar.gz.sha256`, затем `tar --no-same-owner --same-permissions -xzf pi-content-studio.tar.gz` и `cd pi-content-studio`. Это сохраняет права чтения для контейнеров даже при `umask 077`. Материалы уже находятся в `.runtime/server-materials`; продолжайте серверную инструкцию с проверки `SHA256SUMS` перед `cp .env.example .env`.
 
 ## Как подготовить материал

@@ -12,7 +12,7 @@ export function Library() {
   return <div className="wb" data-testid="generation-library">
     <div className="wb-head"><div><p className="eyebrow">Рабочее пространство</p>
       <h1>Мои генерации</h1><p className="wb-sub">Брифы, идеи и материалы вашей студии.</p></div>
-      <Link to={paths.newGeneration} data-testid="new-generation" className="wb-primary">Новая генерация <span aria-hidden="true">＋</span></Link>
+      <Link to={paths.newGeneration} data-testid="new-generation" className="wb-primary">Новая генерация <span aria-hidden="true">+</span></Link>
     </div>
     <RuntimeNotice />
     <section className="wb-panel"><div className="wb-section-head"><h2>Все генерации</h2>

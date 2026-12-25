@@ -23,7 +23,8 @@ export function CreativeTile({ row, mode, detail, locked, favorite }: Props) {
           : <span>{numberLabel(row.slot)}</span>}
       </div>
       <div className="wb-tile-body"><StatusChip value={row.status} />
-        <h3>{row.title || `Вариант ${row.slot}`}</h3>
+        <h3>{row.planningCount ? `Подбор стилей для серии: ${row.planningCount}` : row.title || `Вариант ${row.slot}`}</h3>
+        {row.direction && <p>{row.direction}</p>}
         {row.error && <p className="wb-tile-error">{row.error}</p>}</div>
     </Link>
     <div className="wb-tile-actions"><button className="wb-link" type="button" data-testid="favorite"

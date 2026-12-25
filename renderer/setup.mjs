@@ -8,6 +8,12 @@ const root = fileURLToPath(new URL('..',import.meta.url));
 const exec = promisify(execFile);
 const runtime = path.join(root,'.runtime');
 await mkdir(runtime,{recursive:true});
+// Mount only dependencies of the installed CLI into the author's offline shell.
+const query = await exec('npm', ['query', '#hyperframes, #hyperframes *'], {cwd:root, maxBuffer:4*1024*1024});
+const packages = JSON.parse(query.stdout).map(pkg => pkg.location)
+  .filter(location => /^node_modules\/(?:@[^/]+\/)?[^/]+$/.test(location));
+if (!packages.includes('node_modules/hyperframes')) throw new Error('HyperFrames CLI is missing');
+await writeFile(path.join(runtime,'hyperframes-packages.json'), JSON.stringify(packages.sort()));
 process.env.PATH = [path.join(runtime,'unzip','usr','bin'),path.join(runtime,'bubblewrap','usr','bin'),process.env.PATH].join(path.delimiter);
 // User-local Debian/Ubuntu dependencies; no sudo or system modification.
 for (const [command,pkg,folder] of [['unzip','unzip','unzip'],['bwrap','bubblewrap','bubblewrap']]) {

@@ -22,7 +22,7 @@ _AUTHOR_CODES = {
 
 
 class CompositionDiagnostic(str):
-    """A check report whose only blocking findings are confirmed lint/layout errors.
+    """A report whose blockers are confirmed author errors, including a broken clock.
 
     The legacy exporters wrap describe() in ValueError. Its first argument retains
     this type; an identical string from stderr or a timeout is not equivalent.
@@ -49,19 +49,29 @@ def describe(operation: str, result: dict) -> str:
     label = {"check": "Проверка композиции", "snapshot": "Экспорт карточек", "render": "Экспорт ролика"}
     message = f"{label.get(operation, operation)}: " + "; ".join(dict.fromkeys(diagnostic))[:1400]
     if (operation != "check" or result.get("ok") is not False or report.get("ok") is not False
-            or result.get("exit_code") != 1 or report.get("browserSkipped") is not False
-            or (report.get("runtime") or {}).get("ok") is not True
+            or result.get("exit_code") != 1 or not isinstance(report.get("browserSkipped"), bool)
+            or not isinstance((report.get("runtime") or {}).get("ok"), bool)
             or not str(result.get("diagnostic", "")).startswith("CLI process_failed.")
             or re.search(r"timed? out|timeout|deadline|out of memory|enospc|eio|sigkill|sigterm",
                          str(result.get("diagnostic", "")), re.I)):
         return message
     details = []
     filename = ""
+    clock_failure = False
     for section, block in report.items():
         if not isinstance(block, dict):
             continue
         blockers = [f for f in (block.get("findings") or []) if f.get("severity") == "error"]
         if block.get("ok") is False or blockers or block.get("errorCount", 0):
+            if (section == "runtime" and block.get("ok") is False and block.get("errorCount") == len(blockers) == 1
+                    and blockers[0].get("code") == "check_runtime_failure"
+                    and str(blockers[0].get("message", "")).startswith(
+                        "timeline.globalTime is not a function\nrecordsOf (pptr:evaluate;Module.runBrowserCheck")
+                    and blockers[0].get("selector") == "[data-composition-id]"):
+                clock_failure = True
+                details.append("timeline.globalTime: замени самодельную шкалу настоящей gsap.timeline из starter")
+                filename = "index.html"
+                continue
             if section not in _AUTHOR_CODES or not blockers or len(blockers) != block.get("errorCount"):
                 return message
             for f in blockers:
@@ -78,7 +88,9 @@ def describe(operation: str, result: dict) -> str:
                     detail += f" · {at:.2f} с"
                 details.append(detail)
                 filename = filename or f.get("sourceFile") or "index.html"
-    if not details:
+    # HyperFrames marks a thrown recordsOf exception as skipped before layout.
+    # This permits a repair only, never a successful export without a browser.
+    if not details or (report["browserSkipped"] and not clock_failure):
         return message
     confirmed = CompositionDiagnostic(message)
     confirmed.repair_detail = "; ".join(dict.fromkeys(details))[:1000]

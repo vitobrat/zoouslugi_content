@@ -13,7 +13,7 @@ from weakref import WeakValueDictionary
 
 from workbench.application.io import offload
 from workbench.application.ports import Job, Repository
-from workbench.domain.model import Creative, Generation, Idea, Missing, Version
+from workbench.domain.model import LEGACY_CODEX, CodexSelection, Creative, Generation, Idea, Missing, Version
 
 LOG = logging.getLogger(__name__)
 WRITERS = WeakValueDictionary()
@@ -99,13 +99,15 @@ class SQLiteRepository:
         self.db.execute("INSERT INTO wb_commands VALUES (?,?)", (key, fingerprint))
 
     def generation_add(self, generation):
-        self.db.execute("INSERT INTO wb_generations VALUES (?,?,?,?,?)", (
+        self.db.execute("INSERT INTO wb_generations (id,created,mode,text,attachments,codex) VALUES (?,?,?,?,?,?)", (
             generation.id, time.time(), generation.mode, generation.text, dump(generation.attachments),
+            dump(asdict(generation.codex)),
         ))
 
     def generation(self, key):
         row = self.one("SELECT * FROM wb_generations WHERE id=?", key)
-        return Generation(key, row["mode"], row["text"], json.loads(row["attachments"]))
+        codex = CodexSelection(**json.loads(row["codex"])) if row["codex"] is not None else LEGACY_CODEX
+        return Generation(key, row["mode"], row["text"], json.loads(row["attachments"]), codex)
 
     def idea_add(self, generation_id, idea):
         self.db.execute("INSERT INTO wb_ideas(id,generation_id,slot,state) VALUES (?,?,?,?)", (
@@ -201,11 +203,13 @@ class SQLiteRepository:
     def _idea(state):
         revisions = state["revisions"]
         draft = revisions[-1] if revisions else {"title": "", "description": "", "steps": []}
-        return {**{k: state[k] for k in ("id", "slot", "status", "error")}, "revision": len(revisions), **draft}
+        return {**{k: state[k] for k in ("id", "slot", "status", "error")}, "revision": len(revisions),
+                "direction": state.get("direction", ""), "planning_count": state.get("planning_count", 0), **draft}
 
     @staticmethod
     def _creative(state):
-        return {k: state[k] for k in ("id", "slot", "title", "status", "error", "favorite")}
+        return {**{k: state[k] for k in ("id", "slot", "title", "status", "error", "favorite")},
+                "direction": state.get("direction", ""), "planning_count": state.get("planning_count", 0)}
 
     def _generation(self, row, detail):
         states = self.db.execute(
@@ -215,7 +219,12 @@ class SQLiteRepository:
         view = {k: row[k] for k in ("id", "text", "mode", "created")}
         view["status"] = Generation.status([i["status"] for i in ideas])
         if detail:
-            view.update(ideas=ideas, attachments=[a["name"] for a in json.loads(row["attachments"])])
+            if row["codex"] is not None:
+                view["codex"] = json.loads(row["codex"])
+            # Hidden slots still count toward the originally requested lineup.
+            total = self.one("SELECT max(count(*), coalesce(max(json_extract(state, '$.planning_count')), 0)) "
+                             "FROM wb_ideas WHERE generation_id=?", row["id"])[0]
+            view.update(ideas=ideas, idea_count=total, attachments=[a["name"] for a in json.loads(row["attachments"])])
         return view
 
     def view(self, kind, key):
@@ -232,7 +241,7 @@ class SQLiteRepository:
                 )
                 batches.append({**dict(row), "creatives": [self._creative(json.loads(r[0])) for r in children]})
             return {**self._idea(asdict(idea)), "mode": self.generation(generation_id).mode,
-                    "generation_id": generation_id, "batches": batches}
+                    "generation_id": generation_id, "batches": batches, "original_reference": idea.original_reference}
         if kind == "creative":
             idea_id, creative = self.creative(key)
             generation_id, _ = self.idea(idea_id)

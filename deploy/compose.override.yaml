@@ -1,0 +1,19 @@
+# Runtime only: all images are local and the worker owns its read-only materials.
+services:
+  phoenix:
+    image: pi-studio-phoenix:${PI_IMAGE_TAG:?missing release}
+  minio:
+    build: !reset null
+  storage-init:
+    build: !reset null
+  web:
+    build: !reset null
+  worker:
+    build: !reset null
+    image: pi-studio-portable:${PI_IMAGE_TAG:?missing release}
+    volumes: !override
+      - studio_data:/app/data
+      - pi_auth:/home/studio/.pi/agent
+      - codex_auth:/home/studio/.codex
+  archive:
+    build: !reset null

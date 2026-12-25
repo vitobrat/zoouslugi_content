@@ -10,7 +10,7 @@ import shutil
 import stat
 import tempfile
 import time
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -18,26 +18,62 @@ from zipfile import ZipFile
 
 from PIL import Image
 
-from pi_runtime import open_pi_session
+from pi_runtime import PiError, open_pi_session
 from pi_runtime.render_error import CompositionDiagnostic
 from pi_runtime.render_slots import render_slot
 from pi_runtime.snapshots import export
 from pi_runtime.video import render
 from workbench.application.ports import Objects
-from workbench.domain.model import descriptor
+from workbench.infrastructure import drafts, tracing
+from workbench.infrastructure.composition import starter
+from workbench.domain.model import LEGACY_CODEX, CodexSelection, descriptor
 from workbench.infrastructure.pi_archive import (
     MAX_ARCHIVE, MAX_FILE, MAX_TREE, MIB, digest, inventory, pack, regular, unpack,
 )
 from workbench.infrastructure.pi_instructions import instructions, parse_result
 from workbench.infrastructure.pi_dependencies import validate_dependencies
 
-MODEL = "gpt-6.1-sol"
 LOG = logging.getLogger(__name__)
 MODEL_BUDGET = 1200
 _WORKSPACE = re.compile(
     r"pi-work-(?P<job>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-"
     r"(?P<attempt>[0-9a-f]{32})-[a-z0-9_]{8}"
 )
+
+
+def _reference_roles(item: dict) -> list[str]:
+    roles = item["roles"]
+    allowed = {"story", "language", "marketing", "visual"}
+    if not isinstance(roles, list) or not roles or not set(roles) <= allowed:
+        raise ValueError("Неизвестное назначение референса.")
+    return list(dict.fromkeys(roles))
+
+
+def _idea_evidence(log: Path, session_id: str, receipt: dict) -> tuple[dict, dict]:
+    """Bind the chosen references and the accepted concept to one Pi session."""
+    stages = ("purpose", "selected", "committed")
+    with log.open(encoding="utf-8") as journal:
+        milestones = [e for line in journal if (e := json.loads(line)).get("status") in stages
+                      and e.get("session_id") == session_id]
+    if tuple(e["status"] for e in milestones) != stages:
+        raise ValueError("Нет подтверждения выбора референса и проверки замысла. Эту позицию можно повторить.")
+    purpose, choice, committed = milestones
+    intent = purpose.get("purpose")
+    if intent not in {"editorial", "advertising"} or intent != choice.get("purpose"):
+        raise ValueError("Цель исследования изменилась после выбора.")
+    compared = {item["source"]: item for item in choice.get("compared", [])}
+    if len(compared) < 3 or choice["source"] not in compared or not choice.get("comparison"):
+        raise ValueError("Нет подтверждения сравнения трёх разных источников.")
+    if intent == "advertising":
+        ads = {ad["source"] for ad in choice.get("ads", [])}
+        marketing = {item["source"] for item in [choice, *choice.get("supporting", [])]
+                     if "marketing" in item.get("roles", [])}
+        if not purpose.get("skill") or len(ads) != 3 or not ads <= compared.keys() or not ads & marketing:
+            raise ValueError("Не подтверждён разбор рекламы и выбор рекламного примера.")
+    if not committed.get("concept") or (committed.get("checked") and not committed.get("difference")):
+        raise ValueError("Нет подтверждения сравнения замыслов.")
+    receipt.update(idea_concept=committed, idea_purpose=purpose)
+    return choice, compared
 
 
 class PiAttemptError(RuntimeError):
@@ -224,52 +260,109 @@ class PiExecutor:
                 continue
             if (owned and isinstance(receipt, dict) and receipt.get("id") == job
                     and receipt.get("attempt") == attempt and receipt.get("workspace") == stage.name):
+                drafts.save(self.root, stage, receipt)
                 shutil.rmtree(stage)
+
+    @asynccontextmanager
+    async def _workspace(self, receipt: dict):
+        """Retain recoverable files after tool shutdown, including process cancellation."""
+        stage = Path(tempfile.mkdtemp(dir=self.root, prefix=f"pi-work-{receipt['id']}-{receipt['attempt']}-"))
+        try:
+            yield stage
+        except BaseException:
+            try:
+                receipt["draft_saved"] = await _offload(drafts.save, self.root, stage, receipt)
+            except Exception:
+                LOG.exception("Keeping workspace for recovery: %s", receipt["id"])
+            else:
+                shutil.rmtree(stage)
+            raise
+        else:
+            shutil.rmtree(stage)
 
     async def execute(self, job: dict) -> dict:
         """Resolve frozen inputs, run one RPC session, then verify and publish."""
         key = str(UUID(job["id"]))
         kind, mode = job["kind"], job["mode"]
-        if kind not in {"idea", "revise_idea", "creative", "chat"} or mode not in {"video", "carousel"}:
+        text_only = kind in {"plan_styles", "plan_content", "plan_visuals", "idea", "revise_idea"}
+        if (not text_only and kind not in {"creative", "chat"}) or mode not in {"video", "carousel"}:
             raise ValueError("Неизвестный тип задания Pi.")
-        is_idea = kind in {"idea", "revise_idea"}
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
         audit = self.root / "audit"
         audit.mkdir(mode=0o700, exist_ok=True)
         attempt = uuid4().hex
+        codex = CodexSelection(**job["codex"]) if "codex" in job else LEGACY_CODEX
         record_path = audit / f"{key}-{attempt}.json"
         receipt = {"id": key, "attempt": attempt, "kind": kind, "mode": mode, "slot": job["slot"],
-                   "started": time.time(), "phase": "restore", "model": MODEL, "thinking": "high",
+                   "started": time.time(), "phase": "restore", "model": codex.model, "thinking": codex.thinking,
                    "turns_started": 0, "turns_confirmed": 0}
+        research_dir = None
+        if kind == "idea" and job.get("reference_group"):
+            group = str(UUID(job["reference_group"]))
+            research_dir = audit / "idea-references" / group
+            research_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            receipt["reference_group"] = group
+        references_enabled = research_dir is not None or kind in {"plan_content", "plan_visuals"}
+        receipt["instagram_reference_enabled"] = references_enabled
+        reference_log = None
+        if references_enabled:
+            reference_log = record_path.with_suffix(".instagram.jsonl")
+            reference_log.touch(mode=0o600, exist_ok=False)
+            receipt["instagram_reference_log"] = reference_log.name
+        trace_log = tracing.begin(self.root, receipt, job)
+        if not text_only:
+            receipt["draft_binding"] = drafts.binding(job)
         _record(record_path, receipt)
         try:
-            with tempfile.TemporaryDirectory(dir=self.root, prefix=f"pi-work-{key}-{attempt}-") as directory:
-                stage = Path(directory)
+            async with self._workspace(receipt) as stage:
                 (stage / ".pi-workspace").write_bytes(stage.name.encode("ascii"))
                 receipt["workspace"] = stage.name
                 _record(record_path, receipt)
                 work = stage / "work"
                 work.mkdir(mode=0o700)
                 context, sources, previous = await _offload(self._prepare, job, work, stage)
+                restored = None if text_only else await _offload(drafts.restore, self.root, stage, job)
+                if restored:
+                    self._check_originals(work, context["attachments"])
+                    context["recovered_files"] = list(restored["files"])
+                    if "recovered_image" in restored:
+                        context["recovered_image"] = restored["recovered_image"]
+                        receipt["recovered_image"] = restored["recovered_image"]
+                    receipt["restored_from"] = job["retry_parent"]
+                    if (restored["export_only"] and restored["session"] and "source.zip" in restored["files"]
+                            and "confirmed.json" in restored["files"]):
+                        receipt.update(phase="export", session_id=restored["session"], export_only=True)
+                        _record(record_path, receipt)
+                        confirmed = json.loads((stage / "confirmed.json").read_bytes())
+                        prepared = await _offload(self._stage, job, work, stage, stage / "base-media",
+                                                  confirmed, sources, previous, context["attachments"])
+                        return await self._deliver(key, attempt, receipt, record_path, prepared)
+                if not text_only and mode == "carousel":
+                    starter(work / "starter", len(job["idea"]["steps"]))
                 prompt = await _offload(instructions, job, work, context)
                 receipt.update(phase="pi", pi_started=time.time())
                 _record(record_path, receipt)
                 retry = job.get("retry_diagnostic")
-                repair_allowed = not is_idea and isinstance(retry, str) and bool(retry.strip())
+                repair_allowed = not text_only and isinstance(retry, str) and bool(retry.strip())
                 # Chat context can be inherited from an earlier creative/turn. A copied
                 # diagnostic is not permission for another paid turn on the new job.
                 if kind == "chat" or "retry_attempt_id" in job:
                     repair_allowed = repair_allowed and job.get("retry_attempt_id") == key
+                first_carousel = kind == "creative" and mode == "carousel" and not retry
+                can_correct = repair_allowed or first_carousel
                 requires_edit = False
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + MODEL_BUDGET
                 async with AsyncExitStack() as session:
                     pi = await session.enter_async_context(open_pi_session(
-                        model=MODEL, thinking="high", timeout=MODEL_BUDGET, work_dir=work,
-                        ideas_only=is_idea, image_output=work / "images",
+                        model=codex.model, thinking=codex.thinking, timeout=MODEL_BUDGET, work_dir=work,
+                        ideas_only=text_only, image_output=work / "images",
+                        instagram_references=references_enabled, reference_log=reference_log,
+                        research_dir=research_dir, research_slot=job["slot"],
+                        trace_log=trace_log, mode=mode,
                     ))
                     receipt["session_id"] = pi.session_id
-                    for turn in range(1, (2 if repair_allowed else 1) + 1):
+                    for turn in range(1, (2 if can_correct else 1) + 1):
                         if loop.time() >= deadline:
                             raise ValueError("Исчерпано общее время Pi для попытки; новый ход не отправлен.")
                         receipt.update(phase="pi", turns_started=turn)
@@ -281,57 +374,104 @@ class PiExecutor:
                             raise ValueError("Pi не завершил работу за 20 минут.") from error
                         finally:
                             receipt["pi_finished"] = time.time()
+                            receipt["rpc"] = getattr(pi, "rpc", {})
                         receipt.update(phase="validate", turns_confirmed=turn)
                         _record(record_path, receipt)
-                        if not repair_allowed or turn == 2:
+                        if not can_correct or turn == 2:
                             await session.aclose()
                         try:
                             result = _checked(parse_result, _ENVELOPE_ERRORS, "result.json", answer, work, kind, mode)
-                            if not is_idea and "reply" not in result:
+                            if research_dir is not None:
+                                choice, compared = _idea_evidence(reference_log, pi.session_id, receipt)
+                                if not result.get("adaptation"):
+                                    raise ValueError("Автор не объяснил, как использовал референс в идее.")
+                                receipt["idea_reference"] = {**choice, "adaptation": result.pop("adaptation")}
+                                result["original_reference"] = {
+                                    k: receipt["idea_reference"][k]
+                                    for k in ("source", "likes", "comments", "observation", "comparison", "adaptation")
+                                }
+                                result["original_reference"]["inspected"] = len(compared)
+                                if "roles" in choice:
+                                    reference = result["original_reference"]
+                                    reference["roles"] = _reference_roles(choice)
+                                    reference["supporting"] = []
+                                    used = {choice["source"]}
+                                    for item in choice.get("supporting", []):
+                                        url = item["source"]
+                                        if url not in compared or url in used or not item.get("observation"):
+                                            raise ValueError("Нет подтверждения дополнительного источника идеи.")
+                                        used.add(url)
+                                        reference["supporting"].append({
+                                            "source": url, "roles": _reference_roles(item),
+                                            "observation": item["observation"],
+                                            "likes": compared[url].get("likes"),
+                                            "comments": compared[url].get("comments"),
+                                        })
+                            if not text_only and "reply" not in result:
+                                _record(stage / "confirmed.json", result)
                                 receipt["phase"] = "export"
                                 _record(record_path, receipt)
                                 check = stage if turn == 1 else stage / "recheck"
                                 if turn != 1:
                                     check.mkdir(mode=0o700)
-                                result = await _offload(self._stage, job, work, check, stage / "base-media",
-                                                        result, sources, previous, context["attachments"])
+                                try:
+                                    result = await _offload(self._stage, job, work, check, stage / "base-media",
+                                                            result, sources, previous, context["attachments"])
+                                except (OSError, asyncio.CancelledError):
+                                    receipt["export_only"] = True
+                                    raise
+                                except ValueError as exc:
+                                    if not isinstance(exc, _AuthorRejection) and any(
+                                        reason in str(exc) for reason in ("Browser process did not exit after forced shutdown.",
+                                                                          "Navigation timeout:", "Истекло время рендера.")
+                                    ):
+                                        receipt["export_only"] = True
+                                    raise
                             if requires_edit and not isinstance(result, _Prepared):
                                 raise _AuthorRejection("Исправление материала не подтверждено.", "result.json")
                             break
                         except _AuthorRejection as error:
                             receipt.setdefault("rejections", []).append({"turn": turn, "file": error.filename})
-                            if not repair_allowed or turn == 2:
+                            native_error = isinstance(error.__cause__, ValueError) and isinstance(
+                                error.__cause__.args[0], CompositionDiagnostic)
+                            if not (repair_allowed or first_carousel and native_error) or turn == 2:
                                 if turn == 2:
                                     receipt["source_manifest"] = await _offload(_manifest, work / "source")
                                 raise
                             requires_edit = receipt["phase"] == "export"
+                            (stage / "repair-only").touch()
                             prompt = (
                                 f"Локальная проверка текущей работы отказала: {error}\n"
                                 f"Исправь этот дефект в существующем {work}/source или в структуре результата. "
-                                "Сохрани замысел и остальные материалы. Это последний ход той же попытки. "
+                                "Сохрани замысел и остальные материалы. Не вызывай image_generate. Это последний ход той же попытки. "
                                 "Проверь исправление тем же способом, что в брифе. Если есть result.json, "
                                 "обнови его: он имеет приоритет над ответом. Верни исправленный результат."
                             )
-                if isinstance(result, _Prepared):
-                    receipt["phase"] = "publish"
-                    _record(record_path, receipt)
-                    result = await _offload(self._publish, key, attempt, result)
-                if "source" in result:
-                    receipt["source_sha256"] = result["source"]["sha256"]
-                    receipt["file_sha256"] = {f["name"]: f["sha256"] for f in result["files"]}
-                receipt["outcome"] = "ready"
-                return {**result, "session_id": receipt["session_id"]}
+                return await self._deliver(key, attempt, receipt, record_path, result)
         except BaseException as error:
             # Raw provider errors and user/assistant messages never enter audit logs.
             receipt.update(outcome="failed", error_type=type(error).__name__)
+            if isinstance(error, PiError) and error.diagnostic:
+                receipt["provider_error"] = error.diagnostic
             if isinstance(error, Exception) and "session_id" in receipt:
                 raise PiAttemptError(str(error), receipt["session_id"]) from error
             raise
         finally:
             receipt["finished"] = time.time()
+            tracing.finish(trace_log, receipt)
             _record(record_path, receipt)
             LOG.info("Pi attempt %s session=%s outcome=%s seconds=%.3f", key, receipt.get("session_id"),
                      receipt["outcome"], receipt["finished"] - receipt["started"])
+
+    async def _deliver(self, key, attempt, receipt, record_path, result):
+        if isinstance(result, _Prepared):
+            receipt.update(phase="publish", export_only=True)
+            _record(record_path, receipt)
+            result = await _offload(self._publish, key, attempt, result)
+            receipt["source_sha256"] = result["source"]["sha256"]
+            receipt["file_sha256"] = {f["name"]: f["sha256"] for f in result["files"]}
+        receipt["outcome"] = "ready"
+        return {**result, "session_id": receipt["session_id"]}
 
     def _prepare(self, job: dict, work: Path, stage: Path) -> tuple[dict, dict, dict | None]:
         mode, kind = job["mode"], job["kind"]
@@ -382,6 +522,10 @@ class PiExecutor:
             raise ValueError("Вложения не совпадают с исходной версией.")
         self._check_originals(work, originals)
         context = {k: job.get(k) for k in ("mode", "text", "note", "idea", "messages")}
+        if job.get("direction"):
+            context["direction"] = job["direction"]
+        if job.get("visual_direction"):
+            context["visual_direction"] = job["visual_direction"]
         context["attachments"] = originals
         if previous is not None:
             context["previous_version"] = {k: previous[k] for k in ("title", "description", "times")}

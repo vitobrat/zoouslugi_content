@@ -6,6 +6,26 @@ from pathlib import PurePath
 from uuid import uuid4
 
 
+MAX_IDEAS = 10
+MAX_CREATIVES = 4
+
+# Public authoring choices for the pinned Pi openai-codex provider.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+CODEX_MODELS = {
+    "gpt-6.3-astra": EFFORTS,
+    "gpt-6.2-astra": EFFORTS,
+    "gpt-6.2-sol": EFFORTS,
+    "gpt-6.1-sol": EFFORTS,
+    "gpt-6.1-terra": ("off", *EFFORTS),
+    "gpt-6-astra": EFFORTS,
+    "gpt-6-sol": ("off", *EFFORTS),
+    "gpt-6-luna": ("off", *EFFORTS),
+    "gpt-5.6-sol": EFFORTS,
+    "gpt-5.6-luna": EFFORTS,
+    "gpt-5.6-terra": EFFORTS,
+}
+
+
 class Invalid(ValueError):
     """The proposed content does not meet the workbench contract."""
 
@@ -21,6 +41,13 @@ class Missing(Invalid):
 def new_id() -> str:
     """Allocate a permanent entity or attempt identifier."""
     return str(uuid4())
+
+
+def slots(count: int, maximum: int) -> range:
+    """Allocate one independent slot per requested result."""
+    if type(count) is not int or not 1 <= count <= maximum:
+        raise Invalid(f"Выберите целое число от 1 до {maximum}.")
+    return range(1, count + 1)
 
 
 def text(value: object, limit: int = 32000) -> str:
@@ -89,13 +116,30 @@ class Draft:
 
 
 @dataclass(frozen=True, slots=True)
+class CodexSelection:
+    """Keep the same supported author and effort throughout a brief."""
+
+    model: str = "gpt-6.3-astra"
+    thinking: str = "high"
+
+    def __post_init__(self) -> None:
+        if self.thinking not in CODEX_MODELS.get(self.model, ()):
+            raise Invalid("Выберите доступную модель Codex и подходящий уровень рассуждения.")
+
+
+DEFAULT_CODEX = CodexSelection()
+LEGACY_CODEX = CodexSelection("gpt-6.2-astra", "high")
+
+
+@dataclass(frozen=True, slots=True)
 class Generation:
-    """A brief that opens ten independent idea slots."""
+    """A brief for independent idea slots."""
 
     id: str
     mode: str
     text: str
     attachments: list
+    codex: CodexSelection = DEFAULT_CODEX
 
     def __post_init__(self) -> None:
         if self.mode not in {"carousel", "video"}:
@@ -104,9 +148,9 @@ class Generation:
         if len(self.attachments) > 8 or sum(descriptor(f)["size"] for f in self.attachments) > 32 << 20:
             raise Invalid("Можно приложить до восьми файлов общим размером до 32 МиБ.")
 
-    def slots(self) -> range:
-        """Allocate the fixed idea lineup once."""
-        return range(1, 11)
+    def slots(self, count: int = MAX_IDEAS) -> range:
+        """Allocate the requested idea lineup once."""
+        return slots(count, MAX_IDEAS)
 
     @staticmethod
     def status(states: list[str]) -> str:
@@ -130,6 +174,8 @@ class Slot:
     status: str = "queued"
     error: str = ""
     attempt: str | None = None
+    direction: str = ""
+    planning_count: int = 0
 
     def queue(self) -> str:
         """Bind a fresh attempt, fencing all previous completions."""
@@ -156,17 +202,38 @@ class Slot:
             raise Conflict("Повтор доступен только для неудавшейся попытки.")
 
 
+    def accept_directions(self, raw: object) -> list[str]:
+        """Validate the entire requested lineup before releasing any author."""
+        if not self.planning_count or not isinstance(raw, list) or len(raw) != self.planning_count:
+            raise Invalid("Планировщик не вернул подсказку для каждой заказанной позиции.")
+        directions = [text(value, 1200) for value in raw]
+        if len({" ".join(value.casefold().split()) for value in directions}) != len(directions):
+            raise Invalid("Планировщик повторил одну и ту же подсказку.")
+        self.planning_count = 0
+        return directions
+
+
 @dataclass(kw_only=True)
 class Idea(Slot):
     """An editable, append-only series of storyboards under one identity."""
 
     revisions: list[dict] = field(default_factory=list)
     last_result: dict | None = None
+    plan_visuals: bool = False
+    original_reference: dict | None = None
+
+    @property
+    def needs_visual_plan(self) -> bool:
+        """Honor the explicit choice and earlier briefs with planned directions."""
+        return self.plan_visuals or bool(self.direction)
 
     def receive(self, result: dict, mode: str) -> None:
         """Append a completed Pi revision and retain its exact private receipt."""
-        self.revisions.append(Draft.parse(result, mode).snapshot())
+        draft = Draft.parse(result, mode).snapshot()
         text(result.get("session_id"), 512)
+        if not self.revisions:
+            self.original_reference = result.get("original_reference")
+        self.revisions.append(draft)
         self.last_result = result
 
     def selected(self) -> dict:
@@ -182,12 +249,12 @@ class Idea(Slot):
             self.revisions.append(draft.snapshot())
         self.status, self.error = "ready", ""
 
-    def commission(self, expected_revision: int | None, mode: str) -> tuple[int, dict, range]:
-        """Freeze one revision for exactly four independent executions."""
+    def commission(self, expected_revision: int | None, mode: str, count: int = MAX_CREATIVES) -> tuple[int, dict, range]:
+        """Freeze one revision for the requested executions."""
         revision = len(self.revisions)
         if expected_revision is not None and revision != expected_revision:
             raise Conflict("Редакция идеи изменилась. Обновите черновик перед заказом креативов.")
-        return revision, Draft.parse(self.selected(), mode).snapshot(), range(1, 5)
+        return revision, Draft.parse(self.selected(), mode).snapshot(), slots(count, MAX_CREATIVES)
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,7 +9,7 @@ from pathlib import Path
 from creation.infrastructure.database import migrate
 
 ROOT = Path(__file__).resolve().parents[1]
-HEAD = "0003_workbench"
+HEAD = "0004_codex_selection"
 
 
 def store_path() -> Path:

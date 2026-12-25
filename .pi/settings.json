@@ -1,8 +1,8 @@
 {
   "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-6.1-sol",
+  "defaultModel": "gpt-6.3-astra",
   "defaultThinkingLevel": "high",
   "retry": {"enabled": false, "maxRetries": 0, "provider": {"maxRetries": 0}},
-  "defaultTools": ["read", "write", "edit", "ls", "find", "grep", "bash", "question", "websearch", "webfetch", "image_generate"],
+  "defaultTools": ["read", "write", "edit", "ls", "bash", "image_generate"],
   "extensions": ["-builtin:mcp", "-builtin:codemode", "-builtin:tool-search"]
 }

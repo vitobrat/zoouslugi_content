@@ -2,7 +2,7 @@
 
 Для сервера используйте [инструкцию Docker Compose](server-deployment.md). Этот вариант нужен для разработки: FastAPI отдаёт браузерный интерфейс и ставит задания, а отдельный исполнитель забирает их из общей SQLite. Закрытие браузера не останавливает исполнителя.
 
-1. Установите зависимости из lock-файлов: `uv sync --locked`, `npm ci`, `npm --prefix frontend ci`, `npm --prefix frontend run build`. Для рендера выполните `npm run setup-renderer`. Понадобятся Pi, Codex CLI, бренд-кит, `../zoouslugi_ai_rules/` и контентные навыки в `~/.agents/skills/`.
+1. Установите зависимости из lock-файлов: `uv sync --locked --group references`, `npm ci`, `npm --prefix frontend ci`, `npm --prefix frontend run build`. Для рендера выполните `npm run setup-renderer`. Понадобятся Pi, Codex CLI, бренд-кит, `../zoouslugi_ai_rules/` и контентные навыки в `~/.agents/skills/`.
 2. Используйте отдельный экземпляр MinIO. Храните его каталог данных на постоянном диске, а файлы с ключами доступа — вне Git с правами `0600`. Генерации не используют файловое хранилище как скрытую замену недоступному MinIO.
 3. В обоих процессах укажите один и тот же абсолютный путь к базе и одно хранилище:
 

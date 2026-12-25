@@ -42,7 +42,7 @@ class PiAuthor:
                        "Сами изображения просмотри. Если вложение недоступно, сообщи об этом.\n"
                        + json.dumps(references, ensure_ascii=False))
         try:
-            async with open_pi_session(model="gpt-6.1-sol", thinking="high", timeout=1200,
+            async with open_pi_session(model="gpt-6.2-astra", thinking="high", timeout=1200,
                                        project_tools=True, image_output=output) as session:
                 answer = await session.ask(prompt)
         except TimeoutError as error:

@@ -29,7 +29,12 @@
 !brand_assets/
 !brand_assets/**
 !content_skills/
-!content_skills/**
+!content_skills/advertising-creative-ru/
+!content_skills/advertising-creative-ru/**
+!content_skills/references/
+!content_skills/references/**
+!content_skills/design-adaptations/
+!content_skills/design-adaptations/**
 !.pi/
 !.pi/APPEND_SYSTEM.md
 !.pi/settings.json

@@ -1,21 +1,43 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { generateCodexImage } from "../lib/codex-image.mjs";
 
 export default function studio(pi: ExtensionAPI) {
+  // Capture facts that Pi can drop when normalizing HTTP and stream errors.
+  const ready = process.env.PI_STUDIO_FENCE_READY;
+  if (ready) {
+    let codes = {};
+    try {
+      codes = JSON.parse(readFileSync(join(process.env.PI_STUDIO_PROJECT!, "pi_runtime/provider_codes.json"), "utf8"));
+    } catch { /* RPC error handling remains available. */ }
+    let request = 0;
+    let status: number | undefined, retry: number | undefined, code: string | undefined;
+    pi.on("before_provider_request", () => {
+      request++;
+      status = retry = code = undefined;
+    });
+    pi.on("after_provider_response", ({status: value, headers}) => {
+      status = value >= 400 && value <= 599 ? value : undefined;
+      code = undefined;
+      const delay = headers?.["retry-after"] ?? headers?.["Retry-After"];
+      retry = delay && /^\d{1,6}$/.test(delay) ? Number(delay) : undefined;
+    });
+    pi.on("provider_stream_event", ({data}) => {
+      const event = data as {type?:string; code?:string; error?:{code?:string}; response?:{error?:{code?:string}}};
+      if (event?.type !== "error" && event?.type !== "response.failed") return;
+      const value = event.code ?? event.error?.code ?? event.response?.error?.code;
+      code = typeof value === "string" && Object.hasOwn(codes, value) ? value : undefined;
+    });
+    pi.on("message_end", ({message}) => {
+      if (message.role !== "assistant" || !["error", "length", "aborted"].includes(message.stopReason)) return;
+      try {
+        writeFileSync(`${ready}.provider`, JSON.stringify({request, status, retry, code}), {mode:0o600});
+      } catch { /* Diagnostics must not interrupt a request. */ }
+    });
+  }
   let imageFailed = false;
-  pi.registerTool({
-    name: "question",
-    label: "Question",
-    description: "Ask a human for input in the interactive terminal.",
-    parameters: Type.Object({ question: Type.String({ minLength: 1 }) }),
-    async execute(_id, { question }, _signal, _update, ctx) {
-      if (ctx.mode !== "tui") throw new Error("No terminal attached. Ask the user in your reply.");
-      const answer = await ctx.ui.input(question);
-      return { content: [{ type: "text", text: answer ?? "Cancelled" }], details: {} };
-    },
-  });
-
   pi.registerTool({
     name: "image_generate",
     executionMode: "sequential",
@@ -26,14 +48,19 @@ export default function studio(pi: ExtensionAPI) {
       reference: Type.Optional(Type.String()),
     }),
     async execute(_id, { prompt, reference }, signal, _update, ctx) {
+      const work = process.env.PI_STUDIO_WORK_DIR;
+      if (work && existsSync(join(dirname(work), "repair-only")))
+        throw new Error("IMAGE_REPAIR_BLOCKED: при исправлении используй сохранённые иллюстрации.");
       if (imageFailed && ctx.mode !== "tui") throw new Error("Повторная генерация после ошибки не отправлена.");
+      const audit: Record<string, unknown> = {};
       try {
-        const details = await generateCodexImage((cmd, args, opts) => pi.exec(cmd, args, opts),
-          { cwd: ctx.cwd, prompt, reference, signal });
+        const details = await generateCodexImage({cwd:ctx.cwd, prompt, reference, signal, audit});
         return { content: [{ type: "text", text: details.path }], details };
       } catch (error) {
         imageFailed = true;
-        throw error;
+        pi.events.emit("studio:image-failure", {id:_id, audit});
+        if (error instanceof Error && error.message.startsWith("IMAGE_")) throw error;
+        throw new Error("IMAGE_IO_ERROR: не удалось получить файл иллюстрации.");
       }
     },
   });

@@ -12,9 +12,16 @@ dependencies = [
     "uvicorn>=0.34,<1",
     "pillow>=11,<13",
     "minio==7.2.18",
+    "ijson>=3.4,<4",
 ]
 
 [dependency-groups]
+author = ["pillow>=11,<13", "numpy>=2.2,<3"]
+references = [
+    "ddgs==9.16.1",
+    "instaloader==4.16.1",
+    "opentelemetry-proto>=1.35,<2",
+]
 dev = ["httpx>=0.28,<1", "pytest>=8,<10"]
 
 [tool.pytest.ini_options]

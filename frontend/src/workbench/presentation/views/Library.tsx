@@ -19,7 +19,7 @@ export function Library() {
       {rows && <span className="wb-counter">{rows.length}</span>}</div>
       <ReadNotice error={error} waiting={!rows} retry={refresh} />
       {rows?.length === 0 && <div className="wb-empty"><span className="wb-empty-mark" aria-hidden="true">01</span>
-        <h3>С чего начнём?</h3><p>Создайте генерацию: один бриф даст десять идей для карусели или видео.</p></div>}
+        <h3>С чего начнём?</h3><p>По одному брифу можно заказать от одной до десяти идей для карусели или видео.</p></div>}
       <div className="wb-list">{rows?.map((row, i) => <Link className="wb-row" key={row.id} to={paths.generation(row.id)}
         data-testid="generation-row" data-id={row.id}>
         <span className="wb-index" aria-hidden="true">{numberLabel(i + 1)}</span>

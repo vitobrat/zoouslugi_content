@@ -23,6 +23,27 @@ x-app-env: &app-env
   PI_LEGACY_READONLY: "1"
 
 services:
+  phoenix:
+    image: arizephoenix/phoenix@sha256:e45e02e58beb664c52af2f251cd808c5ee5326caa5ee2868fc9bf01e72ae41ed
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+      # Loopback publication and a dedicated worker network only.
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_TELEMETRY_ENABLED: "false"
+      PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
+    ports: ["127.0.0.1:${PI_PHOENIX_PORT:-6006}:6006"]
+    networks: [tracing]
+    volumes: [phoenix_data:/mnt/data]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/usr/bin/python3.13", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6006/v1/projects', timeout=3).close()"]
+      interval: 15s
+      start_period: 120s
+      start_interval: 5s
+      timeout: 8s
+      retries: 5
+
   minio:
     <<: *base
     image: pi-studio-minio:${PI_IMAGE_TAG:-local}
@@ -83,6 +104,7 @@ services:
     environment:
       <<: *app-env
       PI_EPHEMERAL_CODEX_IMAGES: "1"
+      PI_TRACING: "${PI_TRACING:-1}"
       PI_RENDER_SLOTS: "${PI_RENDER_SLOTS:-2}"
     init: true
     shm_size: 1gb
@@ -101,12 +123,12 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ${PI_MATERIALS:-./.runtime/server-materials}/skills
+        source: ${PI_MATERIALS:-./.runtime/server-materials}/visual-skills
         target: /home/studio/.agents/skills
         read_only: true
         bind: {create_host_path: false}
     secrets: [app_id, app_key]
-    networks: [default, objects]
+    networks: [default, objects, tracing]
     depends_on:
       web: {condition: service_healthy}
     stop_grace_period: 60s
@@ -126,7 +148,9 @@ services:
 
 networks:
   objects: {internal: true}
+  tracing: {}
 volumes:
+  phoenix_data:
   studio_data:
   object_data:
   pi_auth:

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { paths } from "../../workbench/presentation/paths";
 
@@ -6,6 +6,14 @@ import { paths } from "../../workbench/presentation/paths";
 export function Layout() {
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
+  const [size, setSize] = useState(() => {
+    try { return localStorage.getItem("pi-studio.ui-size") === "larger" ? "larger" : "large"; }
+    catch { return "large"; }
+  });
+  useLayoutEffect(() => {
+    document.documentElement.dataset.uiSize = size;
+    try { localStorage.setItem("pi-studio.ui-size", size); } catch { /* Storage is optional. */ }
+  }, [size]);
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
   return (
     <div className="app-shell">
@@ -17,7 +25,12 @@ export function Layout() {
           <span className="brand-mark">Pi<span aria-hidden="true">.</span></span>
           <span className="brand-name">ЗооУслуги<span>Контент-студия</span></span>
         </Link>
-        <span className="local-label"><span aria-hidden="true">●</span> Локально</span>
+        <label className="ui-size">Размер интерфейса
+          <select value={size} onChange={(event) => setSize(event.target.value)}>
+            <option value="large">Крупный</option>
+            <option value="larger">Ещё крупнее</option>
+          </select>
+        </label>
       </header>
       <main id="workspace" ref={main} tabIndex={-1} className="workspace"><Outlet /></main>
     </div>

@@ -50,7 +50,18 @@ class BrowserAuthor(Executor):
                 await self.original.wait()
             elif job["kind"] == "chat":
                 await self.edit.wait()
-        return await super().execute(job)
+        result = await super().execute(job)
+        if job["kind"] == "idea" and job["slot"] == 3:
+            reference = {"source": "https://example.org/story", "observation": "Вопрос в начале",
+                         "likes": 1234, "comments": 0, "inspected": 4,
+                         "comparison": "В других историях сразу известен ответ.",
+                         "adaptation": "Вопрос задали в первой реплике, придумали новый финал."}
+            if job["mode"] == "carousel":
+                reference.update(roles=["story", "visual"], supporting=[{
+                    "source": "https://example.org/words", "roles": ["language"], "likes": None,
+                    "comments": None, "observation": "Короткий ответ вместо пояснения."}])
+            result["original_reference"] = reference
+        return result
 
     def _material(self, job, session_id):
         if job["mode"] == "video":

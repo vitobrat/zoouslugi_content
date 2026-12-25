@@ -14,6 +14,22 @@ from workbench_harness import (
 )
 
 
+def test_codex_selection_is_validated_before_queueing(tmp_path):
+    studio = Studio(tmp_path)
+    with studio.open() as client:
+        body = {"id": uid(), "mode": "video", "text": BRIEF, "idea_count": 1}
+        default = get(client, "/codex-models")["default"]
+        assert default == {"model": "gpt-6.3-astra", "thinking": "high"}
+        for change in ({"thinking": "off"}, {"model": "other-provider"}, {"thinking": "minimal"}):
+            rejected = client.post(API + "/generations", json={**body, **default, **change}, headers=HEADERS)
+            assert rejected.status_code == 422
+        assert get(client, "/generations") == []
+        key = command(client, "/generations", body)
+        assert get(client, f"/generations/{key}")["codex"] == default
+        ready_ideas(client, key)
+        assert studio.executor.calls_of("idea")[0].job["codex"] == default
+
+
 def test_ten_independent_ideas_and_forty_complete_creatives_under_one_generation(tmp_path):
     studio = Studio(tmp_path)
     runner = studio.executor
@@ -173,6 +189,39 @@ def test_lost_response_concurrent_click_and_conflicting_reuse(tmp_path):
         assert command(client, path, payload) == payload["id"]
         assert creatives(client, one["id"], payload["id"]) == rows
         assert len(studio.executor.calls_of("creative")) == 4
+
+
+def test_selected_counts_bound_dispatch_and_survive_replay_and_deletion(tmp_path):
+    studio = Studio(tmp_path)
+    with studio.open() as client:
+        body = {"id": uid(), "text": BRIEF, "mode": "video", "idea_count": 1}
+        for invalid in [0, 11, 1.5, True]:
+            response = client.post(API + "/generations", json={**body, "idea_count": invalid}, headers=HEADERS)
+            assert response.status_code == 422
+        files = {"files": ("brief.txt", b"brief")}
+        for count, status in [(1, 202), (1, 202), (2, 409)]:
+            response = client.post(API + "/generations", data={**body, "idea_count": count}, files=files, headers=HEADERS)
+            assert response.status_code == status
+        idea, = ready_ideas(client, body["id"])
+        path = f"/ideas/{idea["id"]}"
+        batch_path = path + "/batches"
+        for invalid in [0, 5, 1.5, True]:
+            response = client.post(API + batch_path, json={"id": uid(), "creative_count": invalid}, headers=HEADERS)
+            assert response.status_code == 422
+        for count in (1, 3):
+            payload = {"id": uid(), "creative_count": count}
+            command(client, batch_path, payload)
+            command(client, batch_path, payload)
+            assert client.post(API + batch_path, json={**payload, "creative_count": 4}, headers=HEADERS).status_code == 409
+        batches = wait_for(client, path, lambda i: all(
+            c["status"] == "ready" for b in i["batches"] for c in b["creatives"]
+        ))["batches"]
+        assert [len(b["creatives"]) for b in batches] == [1, 3]
+        assert len(studio.executor.calls_of("idea")) == 1
+        assert len(studio.executor.calls_of("creative")) == 4
+        command(client, path, method="DELETE")
+        generation_view = get(client, f"/generations/{body["id"]}")
+        assert generation_view["idea_count"] == 1 and not generation_view["ideas"]
 
 
 def test_http_mutations_require_both_same_origin_and_ui_header(tmp_path):

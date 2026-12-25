@@ -1,12 +1,24 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { CreativeRow, Mode, Mutation } from "../../domain/workbench";
+import type { CreativeRow, IdeaSource, Mode, Mutation } from "../../domain/workbench";
 import { useCommands } from "../Commands";
 import { Crumbs, modeName, numberLabel, ReadNotice, StatusChip } from "../components/Common";
 import { IdeaEditor } from "../components/IdeaEditor";
 import { CreativeTile } from "../components/CreativeTile";
+import { CountSelector } from "../components/CountSelector";
 import { useSnapshot } from "../hooks";
 import { paths } from "../paths";
+
+function Reference({ item }: {item: IdeaSource}) {
+  return <section>
+    {item.roles.length > 0 && <p><strong>{item.roles.join(" · ")}</strong></p>}
+    <a className="wb-link" href={item.source} target="_blank" rel="noopener noreferrer">{item.source}</a>
+    {(item.likes !== null || item.comments !== null) && <p className="wb-help">
+      На момент выбора: лайки — {item.likes?.toLocaleString("ru-RU") ?? "нет данных"},
+      {" "}комментарии — {item.comments?.toLocaleString("ru-RU") ?? "нет данных"}</p>}
+    <p>{item.observation}</p>
+  </section>;
+}
 
 function TilePreview(props: { row: CreativeRow; mode: Mode; locked: boolean; favorite: () => void }) {
   // A queued chat turn can already have a downloadable original.
@@ -23,6 +35,7 @@ export function IdeaPage({ id }: { id: string }) {
   const [revise, setRevise] = useState(false);
   const [remark, setRemark] = useState("");
   const [note, setNote] = useState("");
+  const [creativeCount, setCreativeCount] = useState(4);
   const [rejectedEdit, setRejectedEdit] = useState<{ id: string; draft: Extract<Mutation, { kind: "editIdea" }> }>();
   const commands = useCommands(paths.idea(id), (receipt) => {
     switch (receipt.command.kind) {
@@ -32,21 +45,33 @@ export function IdeaPage({ id }: { id: string }) {
       case "batch": setNote(""); break;
     }
   }, ({ command, id: receiptId }) => {
-    if (command.kind === "batch") setNote(command.note);
+    if (command.kind === "batch") {
+      setNote(command.note);
+      setCreativeCount(command.creativeCount ?? 4);
+    }
     if (command.kind === "revise") { setRemark(command.note); setRevise(true); setEdit(false); }
     if (command.kind === "editIdea") { setRejectedEdit({ id: receiptId, draft: command }); setEdit(true); setRevise(false); }
   });
   const hasDraft = Boolean(idea?.revision);
+  const reference = idea?.originalReference;
   const hasBatches = Boolean(idea?.batches.length);
   const writing = idea?.status === "queued" || idea?.status === "running";
   return <div className="wb" data-testid="idea-page"><Crumbs parent={idea && { to: paths.generation(idea.generationId), label: "Идеи по брифу" }} current="Идея" />
     {commands.feedback}<ReadNotice error={error} waiting={!idea} retry={refresh} />
     {idea && <>
       <div className="wb-head"><div><p className="eyebrow">{modeName(idea.mode)} · Идея {numberLabel(idea.slot)}</p>
-        <h1>{idea.title || `Идея ${idea.slot}`}</h1></div><StatusChip value={idea.status} /></div>
+         <h1>{idea.planningCount ? "Подбор сюжетов по брифу" : idea.title || `Идея ${idea.slot}`}</h1></div><StatusChip value={idea.status} /></div>
+        {idea.direction && <p className="wb-brief"><strong>Подсказка автору: </strong>{idea.direction}</p>}
+      {reference && <details className="wb-brief wb-reference">
+        <summary>{reference.supporting.length ? "Референсы" : "Референс"} исходной идеи · просмотрено источников: {reference.inspected}</summary>
+        <Reference item={reference} />
+        <p><strong>Почему выбран этот пример. </strong>{reference.comparison}</p>
+        {reference.supporting.map(item => <Reference key={item.source} item={item} />)}
+        <p><strong>Как адаптировали для ЗооУслуг. </strong>{reference.adaptation}</p>
+      </details>}
       {idea.error && <p className="wb-alert" role="alert">{idea.error}</p>}
       {idea.status === "failed" && <button className="wb-secondary" data-testid="retry-idea" disabled={commands.locked("retryIdea", id)}
-        onClick={() => void commands.send({ kind: "retryIdea", ideaId: id })}>Повторить эту идею</button>}
+         onClick={() => void commands.send({ kind: "retryIdea", ideaId: id })}>{idea.planningCount ? "Повторить подбор сюжетов" : "Повторить эту идею"}</button>}
       {!hasDraft && <p className="wb-brief">{idea.status === "failed" ? "Сценария пока нет." : "Здесь появятся описание и сценарий, когда автор подготовит идею."}</p>}
       {hasDraft && <>
         <section className="wb-panel"><div className="wb-section-head"><h2>Черновик сценария</h2><span className="wb-counter">Редакция {idea.revision}</span></div>
@@ -67,27 +92,30 @@ export function IdeaPage({ id }: { id: string }) {
           </form>}
         </section>
         <form className="wb-panel wb-order wb-form" onSubmit={(e) => {
-          e.preventDefault(); void commands.send({ kind: "batch", ideaId: id, note: note.trim(), expectedRevision: idea.revision });
+          e.preventDefault(); void commands.send({ kind: "batch", ideaId: id, note: note.trim(), expectedRevision: idea.revision, creativeCount });
         }}>
-          <div><p className="eyebrow">Производство</p><h2>{hasBatches ? "Новая четвёрка" : "Четыре исполнения идеи"}</h2>
-            <p className="wb-help">{writing ? "Идея на переработке. Когда появится новая редакция, можно будет заказать четыре варианта." :
-              `Один сценарий, ${idea.mode === "video" ? "четыре ролика" : "четыре карусели"}. Для этой серии сохранится редакция ${idea.revision}.`}</p></div>
+          <div><p className="eyebrow">Производство</p><h2>{hasBatches ? "Новая серия" : "Исполнения идеи"}</h2>
+            <p className="wb-help">{writing ? "Заказать исполнения можно после переработки идеи." :
+              `Каждое исполнение — отдельн${idea.mode === "video" ? "ый ролик" : "ая карусель"} по редакции ${idea.revision}.`}</p></div>
+           <CountSelector label="Количество исполнений" maximum={4} value={creativeCount}
+             disabled={commands.locked("batch", id)} onChange={setCreativeCount} />
+           {idea.direction && <p className="wb-help">При заказе серии Pi подберёт визуальное решение для каждого исполнения этого сценария.</p>}
           <label className="wb-field">Что учесть при создании?<textarea data-testid="batch-note" rows={2} placeholder="Необязательно"
             disabled={commands.locked("batch", id)} value={note} onChange={(e) => setNote(e.target.value)} /></label>
           <div><button className="wb-primary" data-testid="generate-batch" disabled={edit || writing || commands.locked("batch", id)}
             onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}>
-            {hasBatches ? "Ещё 4 варианта" : "Сгенерировать 4 креатива"}</button></div>
+            Сгенерировать {creativeCount} {creativeCount === 1 ? "креатив" : "креатива"}</button></div>
         </form>
       </>}
       {idea.batches.map((batch, i) => <section key={batch.id} className="wb-batch" data-testid="batch" data-id={batch.id}>
-        <div className="wb-section-head"><h2>Четвёрка {i + 1}</h2><span className="wb-counter">Редакция {batch.revision}</span></div>
+        <div className="wb-section-head"><h2>Серия {i + 1}</h2><span className="wb-counter">Редакция {batch.revision}</span></div>
         {batch.note && <p className="wb-note preserve-lines">Учесть при создании: {batch.note}</p>}
         <div className="wb-tiles">{batch.creatives.map((row) => <TilePreview key={row.id} row={row} mode={idea.mode}
           locked={commands.locked("favorite", row.id)} favorite={() => void commands.send({ kind: "favorite", creativeId: row.id, favorite: !row.favorite })} />)}</div>
-        {!batch.creatives.length && <p className="wb-help">Все варианты этой четвёрки удалены.</p>}
+        {!batch.creatives.length && <p className="wb-help">Все варианты этой серии удалены.</p>}
       </section>)}
       <div className="wb-tail"><button className="wb-danger" data-testid="delete-idea" disabled={commands.locked("deleteIdea", id)}
-        onClick={() => { if (window.confirm("Удалить эту идею из списка?")) void commands.send({ kind: "deleteIdea", ideaId: id }); }}>Удалить идею</button></div>
+         onClick={() => { if (window.confirm(idea.planningCount ? "Отменить подбор для всей пачки?" : "Удалить эту идею из списка?")) void commands.send({ kind: "deleteIdea", ideaId: id }); }}>{idea.planningCount ? "Отменить подбор" : "Удалить идею"}</button></div>
     </>}
   </div>;
 }

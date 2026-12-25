@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { mutationKey, type Mutation, type Creative, type Generation, type GenerationRow, type Idea, type Receipt } from "../domain/workbench";
+import { mutationKey, type CodexCatalog, type Mutation, type Creative, type Generation, type GenerationRow, type Idea, type Receipt } from "../domain/workbench";
 import { CommandJournal } from "../infrastructure/command-journal";
 import { WorkbenchApi, errorText, httpStatus } from "../infrastructure/workbench-api";
 import { assemble } from "../infrastructure/workbench.assembler";
@@ -10,6 +10,7 @@ export interface Resources {
   idea: Idea;
   creative: Creative;
   runtime: { piMissing: boolean; codexMissing: boolean };
+  codex: CodexCatalog;
 }
 export type Kind = keyof Resources;
 type Cache = { [K in Kind]: Record<string, Resources[K] | undefined> };
@@ -32,6 +33,7 @@ interface Store {
 const api = new WorkbenchApi();
 const journal = new CommandJournal();
 const queries = {
+  codex: async () => (await api.codex()).data,
   runtime: async () => {
     const { data } = await api.runtime();
     return { piMissing: data?.pi === "missing", codexMissing: data?.codex === "missing" };
@@ -118,7 +120,7 @@ export const useWorkbench = create<Store>()((set, get) => {
     }
   }
   return {
-    cache: { list: {}, generation: {}, idea: {}, creative: {}, runtime: {} },
+    cache: { list: {}, generation: {}, idea: {}, creative: {}, runtime: {}, codex: {} },
     readErrors: {}, pending: {}, busy: {}, notices: {}, rejected: {}, initialized: false, journalError: "", epoch: 0,
     initialize: () => {
       if (!init) init = journal.snapshot().then(({ pending, heads }) => {

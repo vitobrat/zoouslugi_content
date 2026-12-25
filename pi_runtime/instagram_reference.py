@@ -1,0 +1,369 @@
+"""Find public Instagram references and return disposable visual previews."""
+
+import base64
+import fcntl
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import requests
+from ddgs import DDGS
+from ddgs.exceptions import DDGSException, RatelimitException
+from instaloader import Instaloader, Post, Profile
+from instaloader.exceptions import InstaloaderException
+from lxml import html
+from PIL import Image, ImageOps
+
+ROOT = Path(__file__).resolve().parents[1]
+LINK = re.compile(r"https://(?:www\.)?instagram\.com/(p|reel)/([A-Za-z0-9_-]{1,32})/?")
+
+
+def result_url(row: dict) -> str:
+    """Unwrap Brave's public confirmation page without visiting the destination."""
+    url = row["href"]
+    if re.fullmatch(r"/go/v1/[a-zA-Z0-9_-]{1,4096}", url):
+        try:
+            response = requests.get("https://search.brave.com" + url, allow_redirects=False, timeout=5)
+            if response.is_redirect:
+                return response.headers.get("Location", "")
+            links = html.fromstring(response.content).xpath("//a[starts-with(@href,'https://')]/@href")
+            return links[0] if links else ""
+        except (requests.RequestException, ValueError):
+            return ""
+    return url
+
+
+def public_article(url: str) -> bool:
+    """Accept only public-looking HTTPS pages for the external text reader."""
+    addr = urlsplit(url)
+    host = addr.hostname or ""
+    return bool(addr.scheme == "https" and re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", host)
+                and addr.netloc == host and not host.endswith((".local", ".internal", ".localhost"))
+                and not (host == "instagram.com" or host.endswith(".instagram.com"))
+                and not re.search(r"[\s\\]", url) and len(url) <= 2048)
+
+
+def engagement(post: Post) -> dict:
+    """Keep raw public counts; Instaloader's normalized properties default to zero."""
+    data = post._node
+
+    def count(field):
+        value = data.get(field)
+        return value if type(value) is int and value >= 0 else None
+
+    return {
+        "likes": None if data.get("like_and_view_counts_disabled") else count("like_count"),
+        "comments": count("comment_count"),
+    }
+
+
+def preview_counts(row: dict) -> dict:
+    """Keep useful discovery metadata from the same public request as the counts."""
+    try:
+        with Instaloader(max_connection_attempts=1, request_timeout=(3, 5), quiet=True) as loader:
+            post = Post.from_shortcode(loader.context, LINK.fullmatch(row["url"])[2])
+            return post_summary(post, row)
+    except (InstaloaderException, requests.RequestException, KeyError, TypeError, ValueError):
+        return {**row, "likes": None, "comments": None}
+
+
+def post_summary(post: Post, row: dict) -> dict:
+    """Extract only metadata already present in the search or profile response."""
+    data = post._node
+    result = {**row, **engagement(post)}
+    kind = {1: "photo", 2: "video", 8: "carousel"}.get(data.get("media_type"))
+    items = data.get("carousel_media") or []
+    caption = data.get("caption") or {}
+    if isinstance(caption, dict):
+        result["caption"] = (caption.get("text") or "")[:360]
+    result["media"] = kind
+    result["total_items"] = len(items) or (1 if kind in {"photo", "video"} else None)
+    cover = items[0] if items else data
+    versions = (cover.get("image_versions2") or {}).get("candidates") or []
+    choices = [v for v in versions if isinstance(v.get("url"), str)]
+    if choices:
+        sized = [v for v in choices if isinstance(v.get("width"), int)]
+        result["_cover"] = (min(sized, key=lambda v: abs(v["width"] - 240)) if sized else choices[0])["url"]
+    return result
+
+
+def profile_name(value: str) -> str:
+    """Accept an account name or its public Instagram URL, never a custom host."""
+    match = re.fullmatch(r"(?:https://(?:www\.)?instagram\.com/|@)?([a-z0-9._]{1,30})/?(?:\?hl=[\w-]+)?",
+                         value.strip().lower(), re.ASCII)
+    if not match or match[1].strip(".") != match[1] or ".." in match[1]:
+        raise ValueError("Нужно имя аккаунта Instagram.")
+    return match[1]
+
+
+def profile(name: str, page: int) -> dict:
+    """Read one bounded window of the public grid, including collaborations."""
+    if type(page) is not int or not 1 <= page <= 5:
+        raise ValueError("Неверная страница.")
+    results = []
+    with Instaloader(max_connection_attempts=1, request_timeout=(4, 9), quiet=True) as loader:
+        account = Profile.from_username(loader.context, name)
+        if account.is_private:
+            raise ValueError("Закрытый профиль.")
+        for post in islice(account.get_posts(), (page - 1) * 12, page * 12):
+            kind = "reel" if post.typename == "GraphVideo" else "p"
+            url = f"https://www.instagram.com/{kind}/{post.shortcode}/"
+            if LINK.fullmatch(url):
+                author = (post._node.get("user") or {}).get("username")
+                results.append(post_summary(post, {"url": url, "author": author}))
+        bio = (account.biography or "")[:360]
+    images = [(n, row.pop("_cover", None)) for n, row in enumerate(results, 1)]
+    deadline = time.monotonic() + 12
+
+    def bounded_cover(pair):
+        return cover_preview(pair) if time.monotonic() < deadline else None
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        frames = [f for f in pool.map(bounded_cover, images) if f]
+    return {"profile": name, "bio": bio, "page": page, "results": results, "frames": frames}
+
+
+def shared_read(group: Path, key: tuple, load) -> dict:
+    """Share identical public reads only among authors of the same brief."""
+    cache = group / "public"
+    cache.mkdir(exist_ok=True, mode=0o700)
+    path = cache / hashlib.sha256(json.dumps(key).encode()).hexdigest()
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists() and time.time() - path.stat().st_mtime < 1800:
+            return {**json.loads(path.read_bytes()), "cached": True}
+        try:
+            result = load()
+        except (InstaloaderException, requests.RequestException, ValueError, OSError) as exc:
+            result = {"error": f"Референс недоступен ({type(exc).__name__})."}
+        with tempfile.NamedTemporaryFile(dir=cache, delete=False, mode="w") as stream:
+            json.dump(result, stream, ensure_ascii=False)
+        os.replace(stream.name, path)
+        return result
+
+
+def search(query: str, kind: str, *, compare: bool = False, region: str = "auto",
+           page: int = 1, covers: bool = False) -> dict:
+    """Keep only direct Instagram links from the public web index."""
+    if kind not in {"p", "reel", "web"} or not 1 <= len(query.strip()) <= 160:
+        raise ValueError("Нужны тема и формат поиска.")
+    if region not in {"auto", "ru-ru", "us-en"} or type(page) is not int or not 1 <= page <= 5:
+        raise ValueError("Неверный регион или номер страницы.")
+    if region == "auto":
+        region = "us-en" if compare and not re.search("[а-яё]", query, re.I) else "ru-ru"
+    phrase = query if kind == "web" else f"site:instagram.com/{kind}/ {query}"
+    def lookup(backend):
+        return DDGS(timeout=8).text(phrase, region=region, backend=backend, max_results=10, page=page)
+
+    try:
+        rows = lookup("auto")
+        attempts = 1
+    except RatelimitException:
+        raise
+    except (DDGSException, requests.Timeout):
+        time.sleep(0.35)
+        rows = lookup("duckduckgo")
+        attempts = 2
+    found = {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for row, url in zip(rows, pool.map(result_url, rows)):
+            if kind == "web":
+                if not public_article(url):
+                    continue
+            else:
+                match = LINK.fullmatch(url.split("?")[0])
+                if not match or match[1] != kind:
+                    continue
+                url = f"https://www.instagram.com/{kind}/{match[2]}/"
+            found[url] = {"url": url, "title": row["title"][:300]}
+            if compare:
+                found[url]["snippet"] = (row.get("body") or "")[:320]
+    results = list(found.values())[:6]
+    reply = {"attempts": attempts}
+    if compare:
+        reply.update(region=region, page=page)
+    if compare and kind != "web":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(preview_counts, results))
+        # Retain index relevance. A popular but unrelated post should not jump to the top.
+        images = [(n, row.pop("_cover", None)) for n, row in enumerate(results, 1)]
+        if covers:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                reply["frames"] = [f for f in pool.map(cover_preview, images) if f]
+    return {**reply, "results": results}
+
+
+def cover_preview(pair: tuple[int, str | None]) -> dict | None:
+    """Attach a small preview without leaking signed CDN links to the model."""
+    index, url = pair
+    if not url:
+        return None
+    try:
+        with Image.open(io.BytesIO(fetch_media(url, 2 << 20, timeout=(2, 3)))) as image:
+            if image.width * image.height > 8_000_000:
+                return None
+            image.thumbnail((180, 220))
+            buf = io.BytesIO()
+            image.convert("RGB").save(buf, "JPEG", quality=70)
+            return {"label": f"Превью результата №{index}", "jpeg": base64.b64encode(buf.getvalue()).decode()}
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+
+
+def read_article(url: str) -> dict:
+    """Read article text via a fixed public reader; never connect to the target locally."""
+    if not public_article(url):
+        raise ValueError("Нужна публичная статья.")
+    with requests.get("https://r.jina.ai/" + url, headers={"Accept": "application/json", "X-Return-Format": "text"},
+                      stream=True, allow_redirects=False, timeout=(5, 25)) as response:
+        response.raise_for_status()
+        data = bytearray()
+        for chunk in response.iter_content(64 * 1024):
+            data.extend(chunk)
+            if len(data) > 2 << 20:
+                raise ValueError("Ответ слишком большой.")
+    page = json.loads(data)["data"]
+    final_url = page.get("finalUrl") or page["url"]
+    if not public_article(final_url) or str(page.get("httpStatus", "200")) != "200":
+        raise ValueError("Статья недоступна.")
+    paragraphs = [line.strip() for line in (page.get("text") or "").splitlines() if len(line.strip()) >= 40]
+    excerpt = "\n".join(paragraphs)[:10000]
+    if len(excerpt) < 200:
+        raise ValueError("Недостаточно текста для разбора.")
+    return {"source": final_url, "title": (page.get("title") or "")[:300], "excerpt": excerpt}
+
+
+def fetch_media(url: str, limit: int, *, timeout: tuple[int, int] = (5, 10)) -> bytes:
+    """Fetch a bounded public media file, without credentials or redirects."""
+    address = urlsplit(url)
+    if address.scheme != "https" or not (address.hostname or "").endswith((".cdninstagram.com", ".fbcdn.net")):
+        raise ValueError("Недоступный источник медиа.")
+    with requests.get(url, stream=True, timeout=timeout, allow_redirects=False) as response:
+        if response.status_code != 200:
+            raise ValueError("Медиафайл недоступен.")
+        data = bytearray()
+        for chunk in response.iter_content(64 * 1024):
+            if len(data) + len(chunk) > limit:
+                raise ValueError("Медиафайл слишком велик для предпросмотра.")
+            data.extend(chunk)
+    return bytes(data)
+
+
+def photo_preview(url: str) -> bytes:
+    """Prepare a readable slide without returning the full-size asset."""
+    with Image.open(io.BytesIO(fetch_media(url, 12 << 20))) as image:
+        if image.width * image.height > 32_000_000:
+            raise ValueError("Слишком большое изображение.")
+        image.thumbnail((800, 900))
+        preview = io.BytesIO()
+        ImageOps.exif_transpose(image).convert("RGB").save(preview, format="JPEG", quality=78)
+        return preview.getvalue()
+
+
+def video_frames(url: str, directory: Path, at: float | None = None) -> list[tuple[str, bytes]]:
+    """Sample actual frames and report their positions instead of claiming playback."""
+    video = directory / "reference.mp4"
+    video.write_bytes(fetch_media(url, 48 << 20))
+    args = ["-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov"]
+    probe = ROOT / "node_modules/@ffprobe-installer/linux-x64/ffprobe"
+    ffmpeg = ROOT / "node_modules/@ffmpeg-installer/linux-x64/ffmpeg"
+    duration = float(subprocess.check_output([probe, *args, "-show_entries", "format=duration",
+                                              "-of", "csv=p=0", video], timeout=6))
+    frames = []
+    if at is not None and not 0 <= at < duration:
+        raise ValueError("Время вне ролика.")
+    times = (0, duration * 0.12, duration * 0.5, duration * 0.85) if at is None else (
+        at, *(at + offset for offset in (0.5, 1, 2) if at + offset < duration - 0.1))
+    for at in times:
+        frame = subprocess.check_output([ffmpeg, *args, "-ss", str(at), "-i", video, "-frames:v", "1",
+                                        "-vf", "scale=480:640:force_original_aspect_ratio=decrease",
+                                        "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], timeout=8)
+        if not frame:
+            raise ValueError("Кадр недоступен.")
+        frames.append((f"{at:.1f} с из {duration:.1f} с", frame))
+    return frames
+
+
+def view(url: str, start: int, at: float | None = None) -> dict:
+    """Read an ordered page of slides or four sampled video frames."""
+    match = LINK.fullmatch(url)
+    if not match or type(start) is not int or start < 1:
+        raise ValueError("Нужны прямая ссылка Instagram и номер слайда от 1.")
+    loader = Instaloader(max_connection_attempts=1, request_timeout=(4, 10), quiet=True)
+    try:
+        post = Post.from_shortcode(loader.context, match[2])
+        total = post.mediacount
+        if start > total:
+            raise ValueError("Нет слайда с таким номером.")
+        if post.typename == "GraphSidecar":
+            nodes = [(n.is_video, n.video_url if n.is_video else n.display_url)
+                     for n in post.get_sidecar_nodes(start=start - 1, end=min(start + 2, total) - 1)]
+        else:
+            nodes = [(post.is_video, post.video_url if post.is_video else post.url)]
+        if not nodes:
+            raise ValueError("Слайды недоступны.")
+        frames = []
+        with tempfile.TemporaryDirectory() as directory:
+            for index, (is_video, media) in enumerate(nodes, start):
+                samples = video_frames(media, Path(directory), at) if is_video else [("", photo_preview(media))]
+                for label, blob in samples:
+                    frames.append({"label": f"{index}/{total} {label}".strip(),
+                                   "jpeg": base64.b64encode(blob).decode("ascii")})
+                if is_video:
+                    break
+        return {"source": url, **engagement(post), "caption": (post.caption or "")[:1800], "total_items": total,
+                "last_item": index, "frames": frames}
+    finally:
+        loader.close()
+
+
+def inspect_post(url: str, start: int, at: float | None = None) -> dict:
+    """Retry one transient read while the tool still has time to finish."""
+    began = time.monotonic()
+    try:
+        return {**view(url, start, at), "attempts": 1}
+    except requests.Timeout:
+        if time.monotonic() - began > 20:
+            raise
+        time.sleep(0.35)
+        return {**view(url, start, at), "attempts": 2}
+
+
+if __name__ == "__main__":
+    try:
+        action, item, param, *extra = sys.argv[1:]
+        options = json.loads(extra[0]) if extra else {}
+        if action in {"search", "compare", "web_search"}:
+            result = search(item, "web" if action == "web_search" else param,
+                            compare=action != "search", region=options.get("region", "auto"),
+                            page=options.get("page", 1), covers=action == "compare")
+        elif action == "profile":
+            name, page = profile_name(item), options.get("page", 1)
+            result = shared_read(Path(os.environ["PI_IDEA_REFERENCE_GROUP"]), ("profile", name, page),
+                                 lambda: profile(name, page))
+        elif action == "web_read":
+            if group := os.environ.get("PI_IDEA_REFERENCE_GROUP"):
+                result = shared_read(Path(group), ("article", item), lambda: read_article(item))
+            else:
+                result = read_article(item)
+        elif action == "view":
+            start, at = int(param), options.get("at")
+            if group := os.environ.get("PI_IDEA_REFERENCE_GROUP"):
+                result = shared_read(Path(group), ("view", item, start, at), lambda: inspect_post(item, start, at))
+            else:
+                result = inspect_post(item, start, at)
+        else:
+            raise ValueError("Неизвестная операция.")
+        print(json.dumps(result, ensure_ascii=False))
+    except Exception as error:
+        print(json.dumps({"error": f"Референс недоступен ({type(error).__name__})."}))

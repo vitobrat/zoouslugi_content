@@ -1,10 +1,11 @@
-"""Render the packaged CLI template through the same nested sandbox as Pi."""
+"""Check offline authoring and render its source with the worker's exporter."""
 
-import os
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -20,25 +21,37 @@ def main() -> None:
     with tempfile.TemporaryDirectory(dir=ROOT / "data", prefix="render-check-") as name:
         work = Path(name)
         src = work / "source"
-        src.mkdir()
-        template = ROOT / "node_modules/hyperframes/dist/templates/blank/index.html"
-        html = template.read_text().replace(
-            "https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js", "gsap.min.js"
-        ).replace("1920", "640").replace("1080", "360").replace('duration="10"', 'duration="1"')
-        (src / "index.html").write_text(html)
-        shutil.copyfile(ROOT / "node_modules/gsap/dist/gsap.min.js", src / "gsap.min.js")
         command = """
 set -eu
 test ! -e /run/secrets
 test ! -e /home/studio/.pi/agent
 test ! -e /home/studio/.codex
-python -m pi_runtime.snapshots "$PI_WORK_DIR/source" "$PI_WORK_DIR/png" 0.5
-python -m pi_runtime.video "$PI_WORK_DIR/source" "$PI_WORK_DIR/render.mp4"
+test ! -e /app/node_modules
+test ! -e /app/.runtime/browser
+for tool in ffmpeg ffprobe chromium chrome curl; do ! command -v "$tool" || exit 1; done
+for pkg in animejs gsap three lottie-web; do test ! -e "/opt/hf/node_modules/$pkg"; done
+node --version
+npm --version
+hyperframes --version
+mkdir "$PI_WORK_DIR/source"
+cd "$PI_WORK_DIR/source"
+python -c 'import socket; assert {name for _, name in socket.if_nameindex()} <= {"lo"}'
+cat > index.html <<'HTML'
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body { margin:0; } #main { width:640px; height:360px; background:#264438; color:white; }
+h1 { margin:0; padding:60px; font: bold 48px sans-serif; }
+</style></head><body><main id="main" data-composition-id="main" data-no-timeline data-start="0" data-duration="1" data-width="640" data-height="360">
+<h1 id="title" class="clip" data-start="0" data-duration="1" data-track-index="0">Studio</h1></main></body></html>
+HTML
+hyperframes lint .
 """
         subprocess.run(
             ["/app/.venv/bin/python", "-I", "/app/pi_runtime/local_shell.py", command],
             check=True, env={**os.environ, "PI_STUDIO_IMAGE_DIR": str(work / "images")},
         )
+        subprocess.run([sys.executable, "-m", "pi_runtime.snapshots", str(src), str(work / "png"), "0.5"], check=True)
+        subprocess.run([sys.executable, "-m", "pi_runtime.video", str(src), str(work / "render.mp4")], check=True)
         with Image.open(work / "png/01.png") as png:
             assert png.format == "PNG" and png.size == (640, 360)
             assert png.convert("L").getextrema()[0] != png.convert("L").getextrema()[1]

@@ -82,14 +82,28 @@ async function snapshot(page, dir, name, selector) {
   await page.screenshot({ path: path.join(dir, `${name}.png`) });
 }
 
-async function newGeneration(page, mode, text) {
+async function newGeneration(page, mode, text, ideas = 10) {
   await page.locator(named("link", "Новая генерация")).click();
   await page.locator(`label:has(${t(`mode-${mode}`)}) span`).click();
   assert.ok(await page.$eval(t(`mode-${mode}`), (input) => input.checked));
   await page.locator(t("brief-input")).fill(text);
-  await page.locator(named("button", "Предложить 10 идей")).click();
-  await waitText(page, t("ideas-progress"), "Готово 10 из 10");
-  assert.equal(await page.$$eval(t("idea-row"), (rows) => new Set(rows.map((r) => r.href)).size), 10);
+  await page.select("form select", String(ideas));
+  await page.waitForSelector(t("codex-model"));
+  const choice = async () => page.$$eval(".wb-codex select", (items) => items.map((item) => item.value));
+  if (mode === "carousel") {
+    assert.deepEqual(await choice(), ["gpt-6.3-astra", "high"]);
+    await page.select(t("codex-model"), "gpt-6.1-terra");
+    await page.select(t("codex-thinking"), "off");
+    assert.deepEqual(await choice(), ["gpt-6.1-terra", "off"]);
+    await page.select(t("codex-model"), "gpt-6.3-astra");
+    assert.deepEqual(await choice(), ["gpt-6.3-astra", "high"]);
+    await page.select(t("codex-thinking"), "medium");
+  }
+  assert.deepEqual(await choice(), ["gpt-6.3-astra", "medium"]);
+  await page.locator(t("submit-generation")).click();
+  await waitText(page, t("generation-codex"), "gpt-6.3-astra · medium");
+  await waitText(page, t("ideas-progress"), `Готово ${ideas} из ${ideas}`);
+  assert.equal(await page.$$eval(t("idea-row"), (rows) => new Set(rows.map((r) => r.href)).size), ideas);
   await waitText(page, t("generation-page"), text);
   const generation = page.url();
   await page.locator(`${t("idea-row")}[data-slot="3"]`).click();
@@ -99,11 +113,12 @@ async function newGeneration(page, mode, text) {
   return { generation, idea };
 }
 
-async function orderFour(page, note) {
+async function orderBatch(page, note, creatives = 4) {
   await page.locator(t("batch-note")).fill(note);
-  await page.locator(named("button", "Сгенерировать 4 креатива")).click();
-  await count(page, t("creative-tile"), 4);
-  assert.equal(await page.$$eval(t("open-creative"), (links) => new Set(links.map((a) => a.href)).size), 4);
+  await page.select(".wb-order select", String(creatives));
+  await page.locator(t("generate-batch")).click();
+  await count(page, t("creative-tile"), creatives);
+  assert.equal(await page.$$eval(t("open-creative"), (links) => new Set(links.map((a) => a.href)).size), creatives);
   await waitText(page, t("batch"), note);
 }
 
@@ -198,7 +213,14 @@ async function carouselJourney(page, server, session, dir, width) {
   const question = "Сколько карточек в этом исполнении?";
   const edit = "Измени финальную карточку";
   const { generation, idea } = await newGeneration(page, "carousel", brief);
-  await orderFour(page, note);
+  await page.locator(".wb-reference summary").click();
+  await waitText(page, ".wb-reference", "Сюжет · Визуальная подача");
+  await waitText(page, ".wb-reference", "Язык и реплики");
+  assert.deepEqual(await page.$$eval(".wb-reference a", links => links.map(a => a.href)),
+    ["https://example.org/story", "https://example.org/words"]);
+  await snapshot(page, dir, "idea-sources", ".wb-reference");
+  await page.locator(".wb-reference summary").click();
+  await orderBatch(page, note);
   await count(page, `${t("creative-tile")}[data-status="ready"]`, 3);
   await snapshot(page, dir, "carousel-batch", t("batch"));
   await page.locator(`${slot(2)} a${t("open-creative")}`).click();
@@ -269,10 +291,14 @@ async function carouselJourney(page, server, session, dir, width) {
 
 async function videoJourney(page, session, dir, width) {
   const brief = `Показать регистрацию специалистов. Видеобриф ${width}`;
-  const { generation, idea } = await newGeneration(page, "video", brief);
-  await orderFour(page, "Покажи финальный кадр");
-  await count(page, `${t("creative-tile")}[data-status="ready"]`, 4);
-  await page.locator(`${slot(4)} a${t("open-creative")}`).click();
+  const { generation, idea } = await newGeneration(page, "video", brief, 3);
+  await page.locator(".wb-reference summary").click();
+  await waitText(page, ".wb-reference", "придумали новый финал");
+  await count(page, ".wb-reference a", 1);
+  await page.locator(".wb-reference summary").click();
+  await orderBatch(page, "Покажи финальный кадр", 2);
+  await count(page, `${t("creative-tile")}[data-status="ready"]`, 2);
+  await page.locator(`${slot(2)} a${t("open-creative")}`).click();
   await waitText(page, "h3", "Описание видео");
   const creative = page.url();
   const media = await bounded(inspectVideo(page), "Browser did not play or seek the MP4");
@@ -322,14 +348,14 @@ async function run(width, artifacts, browser) {
       await page.locator(`a[href="${new URL(result.generation).hash}"]`).click();
       await waitText(page, t("generation-page"), result.brief);
       await page.locator(`${t("idea-row")}[data-slot="3"]`).click();
-      await count(page, `${t("creative-tile")}[data-status="ready"]`, 4);
+      await count(page, `${t("creative-tile")}[data-status="ready"]`, result === video ? 2 : 4);
       await page.locator(named("link", "Генерации")).click();
       await count(page, t("generation-row"), 2);
     }
     const calls = await server.ledger();
     const totals = {};
     for (const { kind } of calls) totals[kind] = (totals[kind] ?? 0) + 1;
-    assert.deepEqual(totals, { idea: 20, creative: 8, chat: 3 });
+    assert.deepEqual(totals, { idea: 13, creative: 6, chat: 3 });
     assert.equal(new Set(calls.map((j) => j.id)).size, calls.length);
     assert.deepEqual(errors, []);
     await writeFile(path.join(dir, "report.json"), JSON.stringify({

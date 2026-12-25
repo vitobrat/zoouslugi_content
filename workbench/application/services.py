@@ -2,13 +2,15 @@
 
 import hashlib
 import json
+from dataclasses import asdict
 from collections.abc import Callable
 from pathlib import Path
 
 from workbench.application.io import offload
 from workbench.application.ports import Job, Objects, Repository, Transactions
 from workbench.domain.model import (
-    Conflict, Creative, Draft, Generation, Idea, Invalid, Missing, descriptor, filename, new_id, text,
+    DEFAULT_CODEX, CodexSelection,
+    MAX_CREATIVES, MAX_IDEAS, Conflict, Creative, Draft, Generation, Idea, Invalid, Missing, descriptor, filename, new_id, text,
 )
 
 
@@ -33,7 +35,7 @@ def replay(repo: Repository, key: str, signature: str) -> bool:
 def arguments(generation: Generation, slot: int, note: str = "", **kwargs) -> dict:
     """Create the immutable source context for an authoring attempt."""
     return {"text": generation.text, "mode": generation.mode, "attachments": generation.attachments,
-            "slot": slot, "note": note, **kwargs}
+            "slot": slot, "note": note, "codex": asdict(generation.codex), **kwargs}
 
 
 def enqueue(repo: Repository, slot, kind: str, idea_id: str, context: dict, message: str | None = None,
@@ -57,7 +59,7 @@ def schedule_chat(repo: Repository, idea_id: str, creative: Creative) -> None:
     if turn:
         previous = repo.job(creative.attempt)
         context = {k: v for k, v in previous.payload.items()
-                   if k not in {"messages", "base", "id", "kind", "retry_diagnostic", "retry_attempt_id"}}
+                   if k not in {"messages", "base", "id", "kind", "retry_diagnostic", "retry_attempt_id", "retry_parent"}}
         enqueue(repo, creative, "chat", idea_id, {**context, "note": turn["text"]}, turn["id"])
 
 
@@ -77,14 +79,22 @@ class Workbench:
 
         await self.tx.run(accepted)
 
-    async def create(self, key: str, mode: str, brief: str, inputs: list[tuple[Path, dict]]) -> None:
-        """Stage originals first, then atomically admit precisely ten idea slots."""
+    async def create(self, key: str, mode: str, brief: str, inputs: list[tuple[Path, dict]], idea_count: int = MAX_IDEAS,
+                     plan_styles: bool = False, codex: CodexSelection | None = None) -> None:
+        """Stage originals first, then atomically admit the requested slots."""
         summary = [item for _, item in inputs]
         brief = text(brief)
-        anticipated = Generation(key, mode, brief, summary)
-        signature = fingerprint("generation", mode, brief, [
+        anticipated = Generation(key, mode, brief, summary, codex or DEFAULT_CODEX)
+        positions = anticipated.slots(idea_count)
+        intent = ("generation", mode, brief, [
             [f["name"], f["size"], f["sha256"]] for f in summary
         ])
+        # Default counts retain receipts created before counts were selectable.
+        signature = fingerprint(*intent) if idea_count == MAX_IDEAS else fingerprint(*intent, idea_count)
+        if plan_styles:
+            signature = fingerprint(*intent, idea_count, "plan_styles")
+        if codex is not None:
+            signature = fingerprint(signature, asdict(codex))
         if await self.tx.run(lambda r: replay(r, key, signature), write=False):
             return
         uploads = []
@@ -97,14 +107,14 @@ class Workbench:
             if any(receipt[k] != expected[k] for k in ("name", "size", "sha256")):
                 raise Invalid("Хранилище не подтвердило исходное вложение.")
             uploads.append(receipt)
-        generation = Generation(key, mode, anticipated.text, uploads)
+        generation = Generation(key, mode, anticipated.text, uploads, anticipated.codex)
 
         def admit(repo):
             repo.generation_add(generation)
-            for position in generation.slots():
-                idea = Idea(id=new_id(), slot=position)
+            for position in positions:
+                idea = Idea(id=new_id(), slot=position, plan_visuals=plan_styles)
                 repo.idea_add(key, idea)
-                enqueue(repo, idea, "idea", idea.id, arguments(generation, position))
+                enqueue(repo, idea, "idea", idea.id, arguments(generation, position, reference_group=generation.id))
 
         await self.command(key, signature, admit)
 
@@ -130,26 +140,38 @@ class Workbench:
         def admit(repo):
             generation_id, idea = repo.idea(idea_id)
             context = arguments(repo.generation(generation_id), idea.slot, note, idea=idea.selected(), base=idea.last_result)
-            enqueue(repo, idea, "revise_idea", idea_id, context)
+            enqueue(repo, idea, "revise_idea", idea_id, {**context, "direction": idea.direction})
 
         await self.command(key, fingerprint("revise", idea_id, note), admit)
 
-    async def batch(self, key: str, idea_id: str, note: str, expected_revision: int | None = None) -> None:
-        """Commission a new quartet without altering previous commissions."""
+    async def batch(self, key: str, idea_id: str, note: str, expected_revision: int | None = None,
+                    creative_count: int = MAX_CREATIVES) -> None:
+        """Commission a new batch without altering previous commissions."""
         def admit(repo):
             generation_id, idea = repo.idea(idea_id)
             generation = repo.generation(generation_id)
-            revision, draft, positions = idea.commission(expected_revision, generation.mode)
+            revision, draft, positions = idea.commission(expected_revision, generation.mode, creative_count)
             repo.batch_add(key, idea_id, revision, draft, note)
+            if idea.needs_visual_plan:
+                first = Creative(id=new_id(), slot=1, title="Вариант 1", planning_count=creative_count)
+                repo.creative_add(key, first)
+                enqueue(repo, first, "plan_visuals", idea_id, arguments(
+                    generation, 1, note, idea=draft, batch_id=key, creative_count=creative_count,
+                ))
+                return
             for position in positions:
                 creative = Creative(id=new_id(), slot=position, title=f"Вариант {position}")
                 repo.creative_add(key, creative)
-                enqueue(repo, creative, "creative", idea_id, arguments(generation, position, note, idea=draft))
+                enqueue(repo, creative, "creative", idea_id,
+                        arguments(generation, position, note, idea=draft, direction=idea.direction))
 
         # Keep the original receipt signature for clients that did not send a revision.
         intent = ("batch", idea_id, note)
-        signature = fingerprint(*intent) if expected_revision is None else fingerprint(*intent, expected_revision)
-        await self.command(key, signature, admit)
+        if expected_revision is not None:
+            intent += (expected_revision,)
+        if creative_count != MAX_CREATIVES:
+            intent += ({"creative_count": creative_count},)
+        await self.command(key, fingerprint(*intent), admit)
 
     async def retry(self, key: str, kind: str, owner: str) -> None:
         """Create a new attempt only for the selected failed slot."""
@@ -160,7 +182,8 @@ class Workbench:
             if old.message_id:
                 slot.message(old.message_id)["status"] = "queued"
             enqueue(repo, slot, old.kind, old.idea_id,
-                    {**old.payload, "retry_diagnostic": slot.error}, old.message_id, manual_retry=True)
+                    {**old.payload, "retry_diagnostic": slot.error, "retry_parent": old.id},
+                    old.message_id, manual_retry=True)
 
         await self.command(key, fingerprint("retry", kind, owner), admit)
 

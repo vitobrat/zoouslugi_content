@@ -3,8 +3,8 @@
 from dataclasses import replace
 
 from workbench.application.ports import Job, Transactions
-from workbench.application.services import schedule_chat
-from workbench.domain.model import Invalid, Missing, Version, text
+from workbench.application.services import arguments, enqueue, schedule_chat
+from workbench.domain.model import Creative, Idea, Invalid, Missing, Version, new_id, text
 
 
 class JobQueue:
@@ -25,6 +25,7 @@ class JobQueue:
             if not job:
                 return None
             payload = {**job.payload}
+            generation_id, idea = repo.idea(job.idea_id)
             if job.creative_id:
                 _, creative = repo.creative(job.creative_id)
                 creative.start(job.id)
@@ -36,12 +37,13 @@ class JobQueue:
                 repo.creative_save(creative)
                 job = replace(job, epoch=epoch, base_id=base_id)
             else:
-                _, idea = repo.idea(job.idea_id)
                 idea.start(job.id)
                 repo.idea_save(idea)
             job = replace(job, payload=payload, status="running")
             repo.start(job)
-            return job
+            # Correlation is executor metadata, never part of the frozen author brief.
+            return replace(job, payload={**payload, "generation_id": generation_id,
+                                         "idea_id": job.idea_id, "creative_id": job.creative_id})
 
         return await self.tx.run(claim)
 
@@ -52,7 +54,7 @@ class JobQueue:
             if job.status != "running":
                 return
             try:
-                _, idea = repo.idea(job.idea_id)
+                generation_id, idea = repo.idea(job.idea_id)
                 creative = repo.creative(job.creative_id)[1] if job.creative_id else None
             except Missing:
                 repo.finish(key, "hidden", "", None)
@@ -60,7 +62,32 @@ class JobQueue:
             if not isinstance(raw, dict):
                 raise Invalid("Нет подтверждённого результата.")
             session = text(raw.get("session_id"), 512)
-            if creative:
+            if job.kind in {"plan_styles", "plan_content"}:
+                directions = idea.accept_directions(raw.get("directions"))
+                generation = repo.generation(generation_id)
+                idea.finish(key)
+                for position, direction in enumerate(directions, 1):
+                    target = idea
+                    if position > 1:
+                        target = Idea(id=new_id(), slot=position)
+                        repo.idea_add(generation_id, target)
+                    target.direction = direction
+                    research = {"reference_group": generation.id} if job.payload.get("reference_group") else {}
+                    enqueue(repo, target, "idea", target.id, arguments(generation, position, direction=direction, **research))
+            elif job.kind == "plan_visuals":
+                directions = creative.accept_directions(raw.get("directions"))
+                creative.finish(key)
+                generation = repo.generation(generation_id)
+                for position, direction in enumerate(directions, 1):
+                    target = creative
+                    if position > 1:
+                        target = Creative(id=new_id(), slot=position, title=f"Вариант {position}")
+                        repo.creative_add(job.payload["batch_id"], target)
+                    target.direction = direction
+                    enqueue(repo, target, "creative", idea.id, arguments(
+                        generation, position, job.payload["note"], idea=job.payload["idea"], visual_direction=direction,
+                    ))
+            elif creative:
                 creative.finish(key)
                 if job.kind == "chat" and "reply" in raw and not any(k in raw for k in ("files", "source")):
                     creative.reply(job.message_id, text(raw["reply"]))

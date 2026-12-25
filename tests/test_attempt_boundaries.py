@@ -1,6 +1,7 @@
 """Verify storyboard admission, portable image candidates, and crash cleanup."""
 
 import asyncio
+import json
 import multiprocessing
 import os
 from pathlib import Path
@@ -73,6 +74,97 @@ def test_author_preview_cache_is_not_an_editable_asset(tmp_path):
     unpack(archive, restored)
     assert (restored / "source/index.html").read_bytes() == (source / "index.html").read_bytes()
     assert not (restored / "source/.hyperframes").exists()
+
+
+def _crash_after_creative_files(root, job):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from PIL import Image
+    from workbench.infrastructure import executor
+
+    @asynccontextmanager
+    async def session(**options):
+        async def ask(prompt):
+            work = options["work_dir"]
+            (work / "source/index.html").write_text("unfinished")
+            private = work.parent / "generated"
+            private.mkdir()
+            Image.new("RGB", (4, 4), "green").save(private / f"pi-image-{job['id']}.png")
+            os._exit(81)
+
+        yield SimpleNamespace(session_id=str(uuid4()), ask=ask)
+
+    executor.open_pi_session = session
+    asyncio.run(PiExecutor(None, root).execute(job))
+
+
+def test_abrupt_exit_keeps_draft_for_its_manual_retry_only(tmp_path):
+    from PIL import Image
+    from workbench.infrastructure import drafts
+
+    root = tmp_path / "attempts"
+    job = {"id": str(uuid4()), "creative_id": str(uuid4()), "kind": "creative", "slot": 1,
+           "mode": "video", "text": "test", "attachments": []}
+    child = multiprocessing.get_context("spawn").Process(target=_crash_after_creative_files, args=(root, job))
+    child.start()
+    child.join(30)
+    if child.is_alive():
+        child.kill()
+        child.join()
+    assert child.exitcode == 81
+    PiExecutor(None, root).clean_orphaned_attempts()
+    assert not list(root.glob("pi-work-*"))
+    stage = tmp_path / "next"
+    (stage / "work/source").mkdir(parents=True)
+    key = str(uuid4())
+    retry = {**job, "id": key, "retry_parent": job["id"]}
+    assert drafts.restore(root, stage, retry) is None
+    retry["retry_attempt_id"] = key
+    assert drafts.restore(root, stage, retry)["phase"] == "pi"
+    assert (stage / "work/source/index.html").read_text() == "unfinished"
+    with Image.open(stage / "work/images" / f"pi-image-{job['id']}.png") as image:
+        assert image.getpixel((0, 0)) == (0, 128, 0)
+
+
+def test_late_image_is_bound_to_the_sealed_draft_and_restored_only_on_retry(tmp_path):
+    from PIL import Image
+    from workbench.infrastructure import drafts
+    from workbench.infrastructure.pi_archive import digest
+
+    parent, key, session = (str(uuid4()) for _ in range(3))
+    job = {"id": key, "retry_attempt_id": key, "retry_parent": parent, "creative_id": str(uuid4())}
+    old = tmp_path / "old"
+    (old / "work/source").mkdir(parents=True)
+    (old / "work/source/index.html").write_text("draft")
+    (old / "images.jsonl").write_text("")
+    assert drafts.save(tmp_path, old, {"id": parent, "draft_binding": drafts.binding(job),
+                                      "phase": "pi", "session_id": session})
+    folder = tmp_path / "drafts" / parent
+    sealed = {f.name: digest(f) for f in folder.iterdir()}
+    extra = tmp_path / "recovered-images" / parent
+    extra.mkdir(parents=True)
+    name = f"pi-image-{uuid4()}.png"
+    Image.new("RGB", (4, 4), "orange").save(extra / name)
+    receipt = {"name": name, "thread": str(uuid4()), "digest": digest(extra / name), "request": "c" * 64,
+               "job": parent, "session": session, "manifest_sha256": sealed["manifest.json"]}
+    (extra / "receipt.json").write_text(json.dumps(receipt))
+
+    def restore(path):
+        (path / "work/source").mkdir(parents=True)
+        return drafts.restore(tmp_path, path, job)
+
+    stage = tmp_path / "retry"
+    assert restore(stage)["recovered_image"] == name
+    assert digest(stage / "generated" / name) == digest(stage / "work/images" / name) == receipt["digest"]
+    assert json.loads((stage / "images.jsonl").read_text())["thread"] == receipt["thread"]
+    (extra / name).write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="целостность"):
+        restore(tmp_path / "invalid")
+    (extra / "receipt.json").write_text(json.dumps({**receipt, "session": str(uuid4())}))
+    with pytest.raises(ValueError, match="другому черновику"):
+        restore(tmp_path / "foreign")
+    assert {f.name: digest(f) for f in folder.iterdir()} == sealed
 
 
 def _crash_in_restore(store: Path, started) -> None:

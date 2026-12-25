@@ -2,7 +2,23 @@
 
 Браузер подключается по SSH к `127.0.0.1:8000`. Сервер хранит историю в SQLite, готовые файлы и редактируемые исходники — в приватном MinIO. После закрытия браузера работу продолжает `worker`. Ниже один сценарий для личного сервера с доверенными локальными пользователями; в нём нет публичного домена или обратного прокси.
 
-## 1. Сервер и комплект поставки
+## Штатный деплой готовых образов
+
+Все три команды выполняются **на машине сборки** из каталога `pi_content_studio`:
+
+```bash
+./studio build
+./studio deploy owner@SERVER
+./studio auth owner@SERVER
+```
+
+`owner@SERVER` — обычный SSH-адрес или имя из `~/.ssh/config`. Для нестандартного порта задайте `Port` в настройках SSH. Нужен доступ к Docker без `sudo`, Linux x86-64, Docker Engine 28+, Compose 2.24.4+ (`!override`), Bash, `flock`, стандартные утилиты Linux. Для генерации серверу нужен исходящий доступ к OpenAI и источникам референсов. Требования ядра и ориентиры ресурсов — ниже.
+
+1. **Build.** Из текущего рабочего дерева собираются web, MinIO и worker с браузером, рекламным навыком, эталоном, правилами из `../zoouslugi_ai_rules` и восемью навыками из `~/.agents/skills`. Для других путей задайте `PI_RULES_DIR` и `PI_SKILLS_DIR`. Приватный `content_skills/advertising-creative-ru/references/local-example.jpg` нужен при сборке на машине владельца. Phoenix берётся по закреплённому digest. Последний успешный тег записывается в `.runtime/portable/release`. Образы содержат внутренние материалы бренда.
+2. **Deploy.** Docker передаёт четыре образа по SSH напрямую. Если соединение оборвалось, повторите `./studio deploy owner@SERVER`: полностью загруженные образы пропускаются по ID. Установщик сверяет идентификаторы, извлекает конфигурацию из worker, создаёт ключи MinIO при первой установке, проверяет браузер и рендер вне сети. Compose запускает готовые образы без сборки и скачивания. Инструменты и материалы на сервере вручную устанавливать не нужно. Каталог текущей версии — `~/.local/share/pi-studio/current`, ключи — `~/.local/share/pi-studio/secrets`. Новая установка имеет пустую историю. Для обновления повторите build и deploy между заданиями. Опубликованные порты — только `127.0.0.1:8000` и `127.0.0.1:6006` на сервере.
+3. **Auth.** В терминале по очереди следуйте подсказкам Pi и Codex. Подтверждения выполняются в своём браузере. Входы сохраняются в `pi_auth` и `codex_auth`. После проверки входов откройте [студию](http://127.0.0.1:18000/) или [Phoenix](http://127.0.0.1:16006/). Enter закроет туннель, сервисы останутся работать. При повторном `./studio auth owner@SERVER` входы, которые ещё действуют, пропускаются.
+
+## 1. Требования к серверу и ручная установка из исходников
 
 Нужны Linux **x86-64**, современный Docker Engine (28+), Compose v2 (2.24+) с BuildKit, SSH, Bash и GNU coreutils/tar. В качестве отправной точки для сборки и двух одновременных рендеров: 4 vCPU, 8–16 ГиБ RAM и 30 ГиБ свободного места **плюс** место под работы и резервные копии. Том SQLite должен быть на локальном диске, не на NFS. Сборка MinIO из исходников использует кэш Go и может занять несколько минут. Python, Node.js, Go, Pi, Codex и MinIO вручную устанавливать не нужно.
 
@@ -10,7 +26,7 @@
 
 **Готовый архив студии.** На машине с checkout, правилами и навыками выполните `scripts/package-server.sh /путь/pi-content-studio.tar.gz`. Передайте `.tar.gz` и `.tar.gz.sha256` на сервер. В пустом каталоге проверьте `sha256sum -c pi-content-studio.tar.gz.sha256`, распакуйте `tar --no-same-owner --same-permissions -xzf pi-content-studio.tar.gz` и перейдите в `pi-content-studio`. Материалы включены; переходите прямо к проверке `SHA256SUMS` и созданию `.env` ниже. Параметры GNU tar сохраняют права чтения кода и ресурсов для сервисного UID 10001, в том числе при `umask 077`.
 
-**Если вместо архива используется checkout:** передайте на сервер исходники **этой студии** одной версии. Бренд-кит и локальные `content_skills/` уже входят в него. На машине владельца, где доступны общие продуктовые правила и контентные навыки, подготовьте переносимый комплект:
+**Если вместо архива используется checkout:** передайте на сервер исходники **этой студии** одной версии. Бренд-кит и визуальные референсы уже входят в него. На машине владельца, где доступны общие продуктовые правила и навыки HyperFrames, подготовьте переносимый комплект:
 
 ```bash
 scripts/prepare-server-materials.sh ../zoouslugi_ai_rules "$HOME/.agents/skills"
@@ -18,7 +34,7 @@ tar -C .runtime -czf .runtime/pi-server-materials.tgz server-materials
 scp .runtime/pi-server-materials.tgz owner@SERVER:~/
 ```
 
-Скрипт копирует только перечисленные правила, материалы design-preview, тематические справки и **21** контентный навык студии, включая `media-use` с его исполняемыми скриптами, аудио и ресурсами. Список задан в `scripts/prepare-server-materials.sh`; набор и содержимое 937 файлов навыков сверяются с закреплённым хешем списка. Он не обходит домашнюю папку, не переносит symlink-файлы, учётные записи, developer skills или другой проект. Готовый комплект содержит `SHA256SUMS`. На чистом сервере, **из корня checkout**:
+Скрипт копирует перечисленные правила, материалы design-preview, тематические справки и **8 навыков HyperFrames**: `hyperframes`, `hyperframes-core`, `hyperframes-animation`, `hyperframes-keyframes`, `hyperframes-creative`, `hyperframes-cli`, `hyperframes-registry`, `hyperframes-studio`. Содержимое навыков сверяется с закреплённым хешем списка. При обновлении с прежнего набора подготовьте комплект в новом каталоге и укажите его в `PI_MATERIALS` до пересоздания worker. Готовый комплект содержит `SHA256SUMS`. На чистом сервере, **из корня checkout**:
 
 ```bash
 mkdir -p .runtime
@@ -33,7 +49,7 @@ scripts/server-up.sh --build
 
 `docker compose ps -a`: `minio`, `web`, `worker` — `healthy`, `storage-init` — `Exited (0)`. Проверка worker удостоверяется, что процесс `workbench.worker` действительно удерживает блокировку исполнителя на томе. `storage-init` создаёт bucket и отдельную прикладную учётную запись с доступом только к этому bucket; root-реквизиты MinIO не передаются ни web, ни worker. Миграцией SQLite при старте владеет один web (`uvicorn main:create_app --factory`). Исполнитель (`python -m workbench.worker`) ждёт `GET /healthz` и проверяет ревизию базы. MinIO и worker не публикуют портов. Ключей моделей в образах и `.env` нет. У web нет Pi/Codex CLI и их томов.
 
-**Что закреплено:** Python 3.13.14 и Node 24.15.0 по digest образов; Python/npm зависимости по `uv.lock`, двум npm lock проекта и `deploy/cli/package-lock.json`. Последний устанавливает настоящие `@earendil-works/pi-coding-agent@1.7.0` и `@openai/codex@0.146.0` с официального npm. HyperFrames 0.8.181, Chrome for Testing 155.0.8059.84, пакеты FFmpeg/FFprobe для Linux x64 4.1.0/5.2.0 — `renderer/toolchain.json`. Шрифты Nunito Sans — файлы бренд-кита; системный DejaVu — `2.37-8`. MinIO собирается `scripts/build-minio.sh` из [официального релиза](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) с проверкой SHA-256 архива, фиксированными commit, Go 1.24.8 и `go.sum`. Сборке нужен исходящий HTTPS к Docker Hub, Debian, PyPI, npm, Google Chrome for Testing, GitHub и Go proxy/checksum DB; хостовые `node_modules`, `.venv`, `.runtime` и старые образы MinIO не нужны. Для переноса без сборочной сети можно перенести готовые `pi-studio-{minio,web,worker}:local` через `docker save` / `docker load`, затем запустить `scripts/server-up.sh`.
+**Что закреплено:** Python 3.13.14 и Node 24.15.0 по digest образов; Python/npm зависимости по `uv.lock`, двум npm lock проекта и `deploy/cli/package-lock.json`. Последний устанавливает `@earendil-works/pi-coding-agent@1.10.0` и `@openai/codex@0.146.0` с официального npm. HyperFrames 0.8.181, Chrome for Testing 155.0.8059.84, пакеты FFmpeg/FFprobe для Linux x64 4.1.0/5.2.0 — `renderer/toolchain.json`. Шрифты Nunito Sans — файлы бренд-кита; системный DejaVu — `2.37-8`. MinIO собирается `scripts/build-minio.sh` из [официального релиза](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) с проверкой SHA-256 архива, фиксированными commit, Go 1.24.8 и `go.sum`. Сборке нужен исходящий HTTPS к Docker Hub, Debian, PyPI, npm, Google Chrome for Testing, GitHub и Go proxy/checksum DB; хостовые `node_modules`, `.venv`, `.runtime` и старые образы MinIO не нужны. Для переноса без сборочной сети можно перенести готовые `pi-studio-{minio,web,worker}:local` через `docker save` / `docker load`, затем запустить `scripts/server-up.sh`.
 
 **Если сервер медленный:** задайте `PI_RENDER_SLOTS=1` в `.env` до запуска worker, чтобы тяжёлые рендеры шли по одному. По умолчанию их два. Число одновременных авторских заданий при этом не меняется.
 
@@ -46,6 +62,8 @@ MinIO можно скомпилировать на другой доверенн
 На QEMU без аппаратного ускорения для сборки worker можно задать `PI_BROWSER_TIMING=emulated` в `.env`: для закреплённой версии HyperFrames это увеличивает время запуска Chromium с 30 до 90 с и ожидание выхода с 1 до 12 с. Проверка выхода и общие дедлайны операций сохраняются. Обычная сборка (`standard`) оставляет библиотеку без изменений.
 
 ## 2. Открыть студию с Windows
+
+Compose также поднимает локальный Phoenix (образ `arizephoenix/phoenix` по digest из `compose.yaml`, нужен и при офлайн-переносе). Порт `PI_PHOENIX_PORT` по умолчанию 6006, привязан к loopback, доступ без логина. Для просмотра через SSH добавьте `-L 127.0.0.1:6006:127.0.0.1:6006` перед `owner@SERVER`. При нескольких установках назначайте каждой свой порт. Подробности — [трейсинг Pi](../README.md#трейсинг-pi). Журналы входят в холодную копию `studio_data`; отдельный том `phoenix_data` с индексом и настройками Phoenix в неё не входит.
 
 Оставьте открытым окно PowerShell:
 
@@ -69,14 +87,16 @@ Pi запускает `pi auth login openai-codex --no-browser`, Codex — `code
 
 При истёкшем входе выполните `scripts/server-auth.sh pi-logout` + `pi-login` либо `codex-logout` + `codex-login` для соответствующего инструмента. При лимите подписки дождитесь доступности и решите, повторять ли конкретный неудавшийся слот. Для отзыва удалите оба локальных входа этими командами и отзовите сессии у провайдера в настройках безопасности аккаунта. Имена/auth-тома: `pi_auth` (`~/.pi/agent`) и `codex_auth` (`~/.codex`), оба закрыты и доступны на запись только worker. Образ, web, MinIO и backup-команды этих томов не получают.
 
+Для `image_generate` worker сам запускает `codex app-server --listen stdio://`. Не добавляйте в том `codex_auth` собственные `config.toml`, `rules`, `hooks.json` и `AGENTS*.md`: адаптер требует отдельный профиль студии. `IMAGE_TOOL_NOT_CALLED` означает, что ход завершился без события генерации, `IMAGE_TOOL_FAILED` — инструмент сообщил об отказе, `IMAGE_OUTPUT_MISSING` — успешная генерация не дала доступного PNG. Внутренний сервис может не сообщить причину отказа. Студия не переотправляет запрос автоматически.
+
 ## 4. Приёмка на целевом сервере
 
 1. **Без доступа к моделям:** веб-интерфейс и история должны открыться; `scripts/server-auth.sh check` сообщает о недостающих входах. Не отправляйте настоящий бриф, пока не хотите запустить генерацию.
-2. **Без модельного вызова:** проверьте реальный PNG и H.264 MP4 через `docker compose exec -T worker python /opt/deploy/render-smoke/check.py`. Используется локальный шаблон закреплённого CLI, локальный GSAP и те же авторская песочница, вложенный рендер, Chromium и FFprobe, что и у Pi. Проверка завершается только после получения настоящих файлов и проверки невидимости томов авторизации в авторской оболочке. При `bwrap: ... Operation not permitted` проверьте kernel/userns, LSM и настройки именно worker. При сбое не снимайте изоляцию renderer.
+2. **Без модельного вызова:** `docker compose exec -T worker python /opt/deploy/render-smoke/check.py`. Авторская оболочка без сети создаёт исходник и проверяет его установленным `hyperframes lint`. Chromium, FFmpeg/FFprobe и тома авторизации в этой оболочке недоступны. Затем штатный экспортёр worker отдельно проверяет исходник и получает настоящий PNG и H.264 MP4. При `bwrap: ... Operation not permitted` проверьте kernel/userns, LSM и настройки worker.
 3. **Два реальных запроса, только по решению владельца** (используют подписку). Короткий текст и отдельно одна иллюстрация:
 
    ```bash
-   docker compose exec -w /tmp worker pi -p --offline --no-session --no-tools --no-mcp --no-extensions --no-skills --no-context-files --provider openai-codex --model gpt-6.1-sol --thinking low "Ответь одним словом: готово"
+   docker compose exec -w /tmp worker pi -p --offline --no-session --no-tools --no-mcp --no-extensions --no-skills --no-context-files --provider openai-codex --model gpt-6.3-astra --thinking high "Ответь одним словом: готово"
    docker compose exec -T worker node /opt/deploy/render-smoke/subscription-image.mjs
    ```
 

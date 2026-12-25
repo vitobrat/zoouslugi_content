@@ -32,7 +32,8 @@ export function CreativePage({ id }: { id: string }) {
     {commands.feedback}<ReadNotice error={error} waiting={!item} retry={refresh} />
     {item && <>
       <div className="wb-head"><div><p className="eyebrow">{modeName(item.mode)} · Исполнение {numberLabel(item.slot)}</p>
-        <h1>{item.title || `Вариант ${item.slot}`}</h1></div><StatusChip value={item.status} /></div>
+        <h1>{item.planningCount ? "Подбор стилей для серии" : item.title || `Вариант ${item.slot}`}</h1></div><StatusChip value={item.status} /></div>
+      {item.direction && <p className="wb-brief"><strong>Визуальное решение: </strong>{item.direction}</p>}
       <div className="wb-actions wb-meta"><button className="wb-link" data-testid="favorite" aria-pressed={item.favorite}
         disabled={commands.locked("favorite", id)} onClick={() => void commands.send({ kind: "favorite", creativeId: id, favorite: !item.favorite })}>
         {item.favorite ? "★ Отмечен" : "☆ Отметить"}</button>
@@ -45,7 +46,7 @@ export function CreativePage({ id }: { id: string }) {
           <button type="button" className="wb-link" onClick={() => setRename(false)}>Отмена</button></div></form>}
       {item.error && <p className="wb-alert" role="alert">{item.error}</p>}
       {item.status === "failed" && <button className="wb-secondary" data-testid="retry-creative" disabled={commands.locked("retryCreative", id)}
-        onClick={() => void commands.send({ kind: "retryCreative", creativeId: id })}>Повторить неудавшуюся попытку</button>}
+        onClick={() => void commands.send({ kind: "retryCreative", creativeId: id })}>{item.planningCount ? "Повторить подбор стилей" : "Повторить неудавшуюся попытку"}</button>}
       {version ? <ResultGallery key={version.id} version={version} mode={item.mode} />
         : <section className="wb-panel wb-result-empty"><h2>{item.status === "failed" ? "Оригинал не готов" : "Готовим оригинал"}</h2>
           <p>{item.status === "queued" ? "Вариант в очереди. Результат появится здесь." : item.status === "failed"
@@ -66,7 +67,7 @@ export function CreativePage({ id }: { id: string }) {
       <CreativeChat creative={item} text={text} change={setText} locked={commands.locked("message", id)}
         send={() => void commands.send({ kind: "message", creativeId: id, text: text.trim() })} />
       <div className="wb-tail"><button className="wb-danger" data-testid="delete-creative" disabled={commands.locked("deleteCreative", id)}
-        onClick={() => { if (window.confirm("Удалить этот креатив из четвёрки?")) void commands.send({ kind: "deleteCreative", creativeId: id }); }}>Удалить креатив</button></div>
+        onClick={() => { if (window.confirm(item.planningCount ? "Отменить подбор для всей серии?" : "Удалить этот креатив из серии?")) void commands.send({ kind: "deleteCreative", creativeId: id }); }}>{item.planningCount ? "Отменить подбор серии" : "Удалить креатив"}</button></div>
     </>}
   </div>;
 }

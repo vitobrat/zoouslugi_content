@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -16,7 +17,7 @@ from starlette.datastructures import UploadFile
 
 from workbench.application.io import offload
 from workbench.application.services import StorageUnavailable, Workbench
-from workbench.domain.model import Conflict, Invalid, Missing, filename
+from workbench.domain.model import CODEX_MODELS, DEFAULT_CODEX, Conflict, Invalid, Missing, filename
 from workbench.interfaces.schemas import Brief, Command, Commission, Edit, Metadata, Turn, WithNote
 
 router = APIRouter(prefix="/api/v1", tags=["Workbench"])
@@ -67,6 +68,12 @@ def collect(folder: Path, key: UUID, uploads: list[UploadFile]) -> list:
     return result
 
 
+@router.get("/codex-models")
+async def codex_models():
+    """Expose the supported Pi catalog without reading account credentials."""
+    return {"default": asdict(DEFAULT_CODEX), "models": CODEX_MODELS}
+
+
 @router.post("/generations", status_code=202)
 async def new_generation(request: Request, app: Service):
     """Accept JSON or a bounded multipart brief at the same endpoint."""
@@ -74,16 +81,23 @@ async def new_generation(request: Request, app: Service):
     try:
         if mime == "application/json":
             body = Brief.model_validate(await request.json())
-            await app.create(str(body.id), body.mode, body.text, [])
+            await app.create(str(body.id), body.mode, body.text, [], body.idea_count, body.plan_styles, body.selection())
         elif mime == "multipart/form-data":
-            async with request.form(max_files=8, max_fields=3, max_part_size=128000) as form:
-                body = Brief.model_validate({k: form.get(k) for k in ("id", "mode", "text")})
+            async with request.form(max_files=8, max_fields=7, max_part_size=128000) as form:
+                fields = {k: v for k, v in form.items() if k != "files"}
+                if "idea_count" in fields:
+                    value = fields["idea_count"]
+                    if not isinstance(value, str) or len(value) > 2 or not value.isascii() or not value.isdecimal():
+                        raise HTTPException(422, "Количество идей должно быть целым числом от 1 до 10.")
+                    fields["idea_count"] = int(value)
+                body = Brief.model_validate(fields)
                 uploads = form.getlist("files")
-                if any(not isinstance(item, UploadFile) for item in uploads) or set(form) - {"id", "mode", "text", "files"}:
+                if any(not isinstance(item, UploadFile) for item in uploads):
                     raise HTTPException(422, "Проверьте имена полей и вложения.")
                 with tempfile.TemporaryDirectory() as temporary:
                     inputs = await offload(collect, Path(temporary), body.id, uploads)
-                    await app.create(str(body.id), body.mode, body.text, inputs)
+                    await app.create(str(body.id), body.mode, body.text, inputs, body.idea_count, body.plan_styles,
+                                     body.selection())
         else:
             raise HTTPException(415, "Нужен JSON или форма с вложениями.")
     except (ValidationError, json.JSONDecodeError, UnicodeDecodeError) as error:
@@ -132,8 +146,8 @@ async def revise(key: UUID, body: WithNote, app: Service):
 
 @router.post("/ideas/{key}/batches", status_code=202)
 async def batch(key: UUID, body: Commission, app: Service):
-    """Freeze a revision and admit four distinct creative attempts."""
-    await app.batch(str(body.id), str(key), body.note, expected_revision=body.expected_revision)
+    """Freeze a revision and admit the selected number of creative attempts."""
+    await app.batch(str(body.id), str(key), body.note, body.expected_revision, body.creative_count)
     return {"id": body.id}
 
 

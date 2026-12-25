@@ -36,7 +36,8 @@ def worker_lock(store: Path):
 class Worker:
     """Bound independent sessions by work class and preserve at-most-once claims."""
 
-    GROUPS = ((("idea", "revise_idea"), 10), (("creative", "chat"), 4))
+    GROUPS = ((("idea", "revise_idea", "plan_styles", "plan_content"), 10),
+              (("plan_visuals", "creative", "chat"), 4))
 
     def __init__(self, store: Path, executor: Executor):
         self.store = Path(store)
@@ -120,15 +121,19 @@ class Worker:
     async def run_forever(self) -> None:
         """Serve new commands until process shutdown."""
         from workbench.infrastructure.readiness import monitor
+        from workbench.infrastructure.tracing import forward
 
         async with self._ownership():
             readiness = asyncio.create_task(monitor(self.store), name="worker-access-monitor")
+            tasks = [readiness]
+            if os.getenv("PI_TRACING") == "1":
+                tasks.append(asyncio.create_task(forward(self.store / "attempts"), name="phoenix-export"))
             try:
                 await self._loop(False)
             finally:
-                readiness.cancel()
-                with suppress(asyncio.CancelledError):
-                    await readiness
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def main() -> None:

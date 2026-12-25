@@ -87,6 +87,12 @@ COPY deploy/storage-init.py /opt/deploy/
 USER studio
 CMD ["uvicorn", "main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
 
+FROM python-deps AS reference-deps
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --group references --no-install-project --python /opt/python/bin/python3.13
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_PROJECT_ENVIRONMENT=/opt/author uv sync --locked --only-group author --no-install-project --python /opt/python/bin/python3.13
+
 FROM base AS render-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bubblewrap unzip curl ca-certificates util-linux fontconfig fonts-dejavu-core=2.37-8 \
@@ -119,7 +125,14 @@ RUN apt-get update && npm run setup-renderer && rm -rf /var/lib/apt/lists/* .run
     && chrome="$(node -p "require('./.runtime/browser.json').relativePath")" \
     && "$chrome" --version && chmod 0755 node_modules/@ffprobe-installer/linux-x64/ffprobe
 COPY --from=tools /opt/studio-cli /opt/studio-cli
-COPY content_skills/ content_skills/
+RUN apt-get update && apt-get install -y --no-install-recommends file && rm -rf /var/lib/apt/lists/*
+COPY --from=reference-deps /opt/author /opt/author
+COPY --from=reference-deps /app/.venv /app/.venv
+# Visual references are assets; editorial skill bundles are not author inputs.
+COPY content_skills/references/ content_skills/references/
+COPY content_skills/advertising-creative-ru/ content_skills/advertising-creative-ru/
+COPY content_skills/design-adaptations/ content_skills/design-adaptations/
+RUN rm -r node_modules/hyperframes/dist/skills/media-use
 COPY brand_assets/ brand_assets/
 COPY .pi/ .pi/
 COPY deploy/render-smoke/ /opt/deploy/render-smoke/

@@ -1,20 +1,32 @@
 import axios from "axios";
 import { BaseApi } from "../../shared/infrastructure/base-api";
-import type { Mode, Receipt, Status } from "../domain/workbench";
+import type { CodexCatalog, CodexSelection, Mode, Receipt, Status } from "../domain/workbench";
 
 const root = "/api/v1";
 const path = (kind: string, id: string) => `${root}/${kind}/${encodeURIComponent(id)}`;
 
 interface GenerationDTO { id: string; text: string; mode: Mode; created: number; status: Status }
 interface IdeaDTO {
+  direction?: string; planning_count?: number;
   id: string; slot: number; status: Status; error: string | null;
   revision: number; title: string; description: string; steps: string[];
 }
-interface CreativeDTO { id: string; slot: number; title: string; status: Status; error: string | null; favorite: boolean }
+interface CreativeDTO {
+  id: string; slot: number; title: string; status: Status; error: string | null; favorite: boolean;
+  direction?: string; planning_count?: number;
+}
 interface BatchDTO { id: string; note: string; revision: number; creatives: CreativeDTO[] }
 interface VersionDTO { id: string; parent_id: string | null; number: number; description: string; files: string[] }
-export interface GenerationDetailDTO extends GenerationDTO { attachments: string[]; ideas: IdeaDTO[] }
-export interface IdeaDetailDTO extends IdeaDTO { generation_id: string; mode: Mode; batches: BatchDTO[] }
+export interface GenerationDetailDTO extends GenerationDTO { attachments: string[]; ideas: IdeaDTO[]; idea_count: number; codex?: CodexSelection }
+export interface IdeaSourceDTO {
+  source: string; likes: number | null; comments: number | null; roles?: string[]; observation: string;
+}
+export interface IdeaDetailDTO extends IdeaDTO {
+  generation_id: string; mode: Mode; batches: BatchDTO[];
+  original_reference?: IdeaSourceDTO & {
+    inspected: number; comparison: string; adaptation: string; supporting?: IdeaSourceDTO[];
+  } | null;
+}
 export interface CreativeDetailDTO extends CreativeDTO {
   idea_id: string; mode: Mode; original_id: string | null; current_id: string | null;
   versions: VersionDTO[]; messages: { id: string; role: string; text: string; status: string }[];
@@ -33,6 +45,7 @@ export class WorkbenchApi extends BaseApi {
     this.http.defaults.baseURL = window.location.origin;
   }
   list() { return this.http.get<GenerationDTO[]>(`${root}/generations`); }
+  codex() { return this.http.get<CodexCatalog>(`${root}/codex-models`); }
   runtime() { return this.http.get<{ pi?: string; codex?: string } | null>(`${root}/runtime`); }
   generation(id: string) { return this.http.get<GenerationDetailDTO>(path("generations", id)); }
   idea(id: string) { return this.http.get<IdeaDetailDTO>(path("ideas", id)); }
@@ -50,10 +63,17 @@ export class WorkbenchApi extends BaseApi {
         form.set("id", id);
         form.set("text", c.text);
         form.set("mode", c.mode);
+        form.set("idea_count", String(c.ideaCount ?? 10));
+        if (c.planStyles) form.set("plan_styles", "true");
+        if (c.codex) {
+          form.set("model", c.codex.model);
+          form.set("thinking", c.codex.thinking);
+        }
         c.files.forEach((file) => form.append("files", file, file.name));
         await post(`${root}/generations`, form);
       } else {
-        await post(`${root}/generations`, { id, text: c.text, mode: c.mode });
+        await post(`${root}/generations`, { id, text: c.text, mode: c.mode, idea_count: c.ideaCount,
+          plan_styles: c.planStyles, model: c.codex?.model, thinking: c.codex?.thinking });
       }
     } else if ("ideaId" in c) {
       const url = path("ideas", c.ideaId);
@@ -64,7 +84,7 @@ export class WorkbenchApi extends BaseApi {
       } else if (c.kind === "retryIdea") {
         await post(`${url}/retry`, { id });
       } else if (c.kind === "batch") {
-        await post(`${url}/batches`, { id, note: c.note, expected_revision: c.expectedRevision });
+        await post(`${url}/batches`, { id, note: c.note, expected_revision: c.expectedRevision, creative_count: c.creativeCount });
       } else if (c.kind === "revise") {
         await post(`${url}/revisions`, { id, note: c.note });
       }

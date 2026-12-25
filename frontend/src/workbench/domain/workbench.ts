@@ -1,4 +1,9 @@
 export type Mode = "carousel" | "video";
+export interface CodexSelection { readonly model: string; readonly thinking: string }
+export interface CodexCatalog {
+  readonly default: CodexSelection;
+  readonly models: Readonly<Record<string, readonly string[]>>;
+}
 export type Status = "queued" | "running" | "ready" | "partial" | "failed";
 
 export interface GenerationRow {
@@ -10,6 +15,8 @@ export interface GenerationRow {
 }
 
 export interface IdeaRow {
+  readonly direction?: string;
+  readonly planningCount?: number;
   readonly id: string;
   readonly slot: number;
   readonly title: string;
@@ -21,11 +28,15 @@ export interface IdeaRow {
 }
 
 export interface Generation extends GenerationRow {
+  readonly codex?: CodexSelection;
+  readonly ideaCount: number;
   readonly attachments: readonly string[];
   readonly ideas: readonly IdeaRow[];
 }
 
 export interface CreativeRow {
+  readonly direction?: string;
+  readonly planningCount?: number;
   readonly id: string;
   readonly slot: number;
   readonly title: string;
@@ -41,7 +52,21 @@ export interface Batch {
   readonly creatives: readonly CreativeRow[];
 }
 
+export interface IdeaSource {
+  readonly source: string;
+  readonly likes: number | null;
+  readonly comments: number | null;
+  readonly roles: readonly string[];
+  readonly observation: string;
+}
+
 export interface Idea extends IdeaRow {
+  readonly originalReference?: IdeaSource & {
+    readonly inspected: number;
+    readonly supporting: readonly IdeaSource[];
+    readonly comparison: string;
+    readonly adaptation: string;
+  };
   readonly mode: Mode;
   readonly generationId: string;
   readonly batches: readonly Batch[];
@@ -87,11 +112,11 @@ export interface Creative extends CreativeRow {
 
 /** Absolute field values make metadata updates safe to repeat after a lost reply. */
 export type Mutation =
-  | { kind: "generate"; text: string; mode: Mode; files: readonly File[] }
+  | { kind: "generate"; text: string; mode: Mode; files: readonly File[]; ideaCount: number; planStyles?: boolean; codex?: CodexSelection }
   | { kind: "editIdea"; ideaId: string; title: string; description: string; steps: readonly string[] }
   | { kind: "deleteIdea" | "retryIdea"; ideaId: string }
   | { kind: "revise"; ideaId: string; note: string }
-  | { kind: "batch"; ideaId: string; note: string; expectedRevision: number }
+  | { kind: "batch"; ideaId: string; note: string; expectedRevision: number; creativeCount: number }
   | { kind: "rename"; creativeId: string; title: string }
   | { kind: "favorite"; creativeId: string; favorite: boolean }
   | { kind: "message"; creativeId: string; text: string }

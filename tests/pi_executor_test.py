@@ -26,7 +26,7 @@ from pi_runtime.render_error import describe
 from workbench.infrastructure import executor
 from workbench.infrastructure.pi_archive import MAX_FILE, inventory, unpack
 from workbench.infrastructure.pi_dependencies import validate_dependencies
-from workbench.infrastructure.pi_instructions import parse_result
+from workbench.infrastructure.pi_instructions import instructions, parse_result
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,6 +55,20 @@ def job(kind, mode, **fields):
             "description": "Для специалистов", "steps": ["Обложка", "Действие"]}, **fields}
 
 
+@pytest.mark.parametrize("kind,expected", [
+    ("idea", 1), ("revise_idea", 1), ("plan_content", 1), ("plan_styles", 1),
+    ("plan_visuals", 0), ("creative", 0), ("chat", 0),
+])
+def test_idea_editor_only_reaches_first_stage(tmp_path, kind, expected):
+    task = job(kind, "video", idea_count=3, creative_count=2)
+    prompt = instructions(task, tmp_path, {"text": task["text"]})
+    skill = ROOT / "workbench/infrastructure/idea_skills/no-ai-slop"
+    for name in ("SKILL.md", "eval.md", "huy-tieu-ru.md"):
+        document = (skill / name).read_text()
+        assert prompt.count(document) == expected
+        assert document not in (tmp_path / "brief.json").read_text()
+
+
 @pytest.mark.parametrize("reason,expected", [
     ("401 auth failure. token: private-test", "/login"),
     ("usage_limit_reached private-test", "лимит"),
@@ -69,6 +83,56 @@ def test_provider_diagnostics_are_actionable_and_redacted(reason, expected):
     assert "private-test" not in str(rejected.value)
 
 
+@pytest.mark.parametrize("reason,category,delay", [
+    ("HTTP 503: server_is_overloaded. Retry-After: 320", "overload", 320),
+    ("429: rate_limit_exceeded", "rate_limit", None),
+    ("You have hit your ChatGPT usage limit. Try again in ~12 min.", "quota", 720),
+    ("context_length_exceeded", "context", None),
+    ("Codex SSE response headers timed out after 500ms", "timeout", None),
+    ("fetch failed ECONNRESET", "network", None),
+    ("HTTP 500: internal error", "server", None),
+    ("model_not_found", "model", None),
+    ("content_policy_violation", "content", None),
+])
+def test_safe_provider_categories(reason, category, delay):
+    failure = _failure(reason + " private-test", "недоступен")
+    assert failure.diagnostic["category"] == category
+    assert failure.diagnostic.get("retry_seconds") == delay
+    assert "private-test" not in str(failure) + str(failure.diagnostic)
+
+
+def test_provider_failure_reaches_audit_and_only_its_own_phoenix_span(monkeypatch, tmp_path):
+    monkeypatch.setenv("PI_TRACING", "1")
+
+    @asynccontextmanager
+    async def open_session(**options):
+        async def ask(prompt):
+            with options["trace_log"].open("a") as out:
+                for stop in ("toolUse", "error"):
+                    out.write(json.dumps({"event": "request", "time": 1}) + "\n")
+                    out.write(json.dumps({"event": "response", "time": 2, "stopReason": stop}) + "\n")
+            session = PiSession(None, "fixture", 5)
+            session._responses = 2
+            raise session._provider_failure("HTTP 503: server_is_overloaded private-test", "error")
+
+        yield SimpleNamespace(session_id="test-id", ask=ask)
+
+    monkeypatch.setattr(executor, "open_pi_session", open_session)
+    runner = executor.PiExecutor(MemoryObjects(), tmp_path)
+    with pytest.raises(executor.PiAttemptError, match="запрос №2.*HTTP 503.*перегружен") as error:
+        asyncio.run(runner.execute(job("idea", "carousel")))
+    receipt = next((tmp_path / "audit").glob("*.json")).read_text()
+    trace = next((tmp_path / "traces").glob("*.jsonl"))
+    assert "private-test" not in receipt + trace.read_text() + str(error.value)
+    info = json.loads(receipt)["provider_error"]
+    root, first, second = executor.tracing.spans(trace)
+    assert not first.status.message and "provider_error" not in str(first.attributes)
+    for span in (root, second):
+        assert span.status.message == str(error.value)
+        meta = next(a.value.string_value for a in span.attributes if a.key == "metadata")
+        assert json.loads(meta)["provider_error"] == info
+
+
 def test_ten_sessions_overlap_and_failed_idea_has_no_fabricated_result(monkeypatch, tmp_path):
     seen = []
     gate = asyncio.Event()
@@ -76,7 +140,7 @@ def test_ten_sessions_overlap_and_failed_idea_has_no_fabricated_result(monkeypat
     @asynccontextmanager
     async def open_session(**options):
         work = options["work_dir"]
-        assert options["ideas_only"] and options["model"] == "gpt-6.1-sol" and options["thinking"] == "high"
+        assert options["ideas_only"] and options["model"] == "gpt-6.2-astra" and options["thinking"] == "high"
         session_id = str(uuid4())
 
         async def ask(prompt):
@@ -146,6 +210,21 @@ def test_quartet_has_one_frozen_brief_and_four_concurrent_authors(monkeypatch, t
     assert len({r["session_id"] for r in results}) == len({row[2] for row in seen}) == 4
     assert all(ctx == seen[0][1] for _, ctx, _ in seen)
     assert seen[0][1]["note"] == "Сохрани знак"
+
+
+def test_idea_cannot_substitute_a_self_reported_reference(monkeypatch, tmp_path):
+    @asynccontextmanager
+    async def open_session(**options):
+        async def ask(prompt):
+            return json.dumps({"title": "Сценарий", "description": "Описание",
+                               "reference": "https://example.org/invented",
+                               "steps": [{"visual": "Кадр", "text": "Реплика"}]})
+        yield SimpleNamespace(session_id="test", ask=ask)
+
+    monkeypatch.setattr(executor, "open_pi_session", open_session)
+    runner = executor.PiExecutor(MemoryObjects(), tmp_path)
+    with pytest.raises(executor.PiAttemptError, match="референса"):
+        asyncio.run(runner.execute(job("idea", "carousel", reference_group=str(uuid4()))))
 
 
 @pytest.mark.skipif(not (ROOT / ".runtime/browser.json").exists(), reason="Local HyperFrames browser not installed")
@@ -364,6 +443,79 @@ def _session(monkeypatch, handler):
 
 def _envelope():
     return json.dumps({"title": "Сцена", "description": "Для специалистов"})
+
+
+def test_carousel_native_clock_failure_gets_one_same_session_correction(monkeypatch, tmp_path):
+    def author(work, turn, prompt):
+        if turn == 2:
+            assert "globalTime" in prompt and (work.parent / "repair-only").is_file()
+        (work / "source/index.html").write_text(f"clock {turn}")
+        return json.dumps({"title": "Кадры", "description": "Подпись", "times": [0.5, 1.5]})
+
+    def render(source, ready, mode, times):
+        if (source / "index.html").read_text() == "clock 1":
+            finding = {"code": "check_runtime_failure", "severity": "error", "selector": "[data-composition-id]",
+                       "message": "timeline.globalTime is not a function\nrecordsOf (pptr:evaluate;Module.runBrowserCheck)"}
+            report = {"ok": False, "browserSkipped": True,
+                      "runtime": {"ok": False, "errorCount": 1, "findings": [finding]}}
+            raise ValueError(describe("check", {"ok": False, "report": report, "exit_code": 1,
+                                                "diagnostic": "CLI process_failed."}))
+        for n in ("01.png", "02.png"):
+            Image.new("RGB", (4, 4)).save(ready / n)
+
+    sessions = _session(monkeypatch, author)
+    monkeypatch.setattr(executor, "_render_files", render)
+    result = asyncio.run(executor.PiExecutor(MemoryObjects(), tmp_path).execute(job("creative", "carousel")))
+    assert len(result["files"]) == 4 and len(sessions) == 1 and len(sessions[0]["prompts"]) == 2
+
+
+def test_manual_retry_recovers_assets_and_republishes_without_another_author(monkeypatch, tmp_path):
+    images = [f"pi-image-{uuid4()}.png" for _ in range(3)]
+    objects = MemoryObjects()
+    first = job("creative", "video", creative_id=str(uuid4()))
+    calls = []
+
+    def author(work, turn, prompt):
+        calls.append(work)
+        if len(calls) == 1:
+            (work / "images").mkdir()
+            for index, name in enumerate(images):
+                Image.new("RGB", (4, 4), (index, 0, 0)).save(work / "images" / name)
+            (work / "source/index.html").write_text("draft")
+            raise ValueError("fourth image failed")
+        assert (work / "source/index.html").read_text() == "draft"
+        for index, name in enumerate(images):
+            assert Image.open(work / "images" / name).getpixel((0, 0)) == (index, 0, 0)
+        (work / "source/index.html").write_text("final")
+        return _envelope()
+
+    def retry(parent):
+        key = str(uuid4())
+        return {**parent, "id": key, "retry_attempt_id": key, "retry_parent": parent["id"],
+                "retry_diagnostic": "failure"}
+
+    def run(command):
+        return asyncio.run(executor.PiExecutor(objects, tmp_path).execute(command))
+
+    _session(monkeypatch, author)
+    monkeypatch.setattr(executor, "_render_files", lambda source, ready, mode, times:
+                        (ready / "Ролик.mp4").write_bytes((source / "index.html").read_bytes()))
+    with pytest.raises(executor.PiAttemptError, match="fourth image"):
+        run(first)
+    with pytest.raises(ValueError, match="другой версии"):
+        run({**retry(first), "creative_id": str(uuid4())})
+    second = retry(first)
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise OSError("storage failure")
+        patch.setattr(objects, "put", fail)
+        with pytest.raises(executor.PiAttemptError, match="storage failure"):
+            run(second)
+    result = run(retry(second))
+    assert len(calls) == 2 and objects.store[result["files"][0]["key"]] == b"final"
+    (tmp_path / "drafts" / first["id"] / images[0]).write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="целостность"):
+        run(retry(first))
 
 
 @pytest.mark.parametrize("kind", ["creative", "chat"])

@@ -1,79 +1,131 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { createRequire } from "node:module";
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, unlink } from "node:fs/promises";
+import { appendFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fault, requestImage } from "./codex-app-server.mjs";
 
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const hash = data => createHash("sha256").update(data).digest("hex");
+const maxBytes = 128 * 1024 ** 2;
 
-const loginHelp = "Нужен вход Codex через ChatGPT: codex login --device-auth. На сервере: docker compose run --rm --no-deps worker codex login --device-auth.";
-
-function failure(message) {
-  if (/quota|limit reached|usage limit|rate.limit|too many requests|\b429\b/i.test(message))
-    return new Error("Достигнут лимит Codex. Повторите запрос позже.");
-  if (/unauthori[sz]ed|not logged in|authentication|token could not be refreshed|\b401\b/i.test(message))
-    return new Error(loginHelp);
-  return new Error("Codex не завершил встроенную генерацию изображения. Повторной отправки не было.");
+async function validate(bytes) {
+  const sharp = createRequire(import.meta.url)("sharp");
+  if (bytes.length > maxBytes || !bytes.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex")))
+    throw fault("IMAGE_OUTPUT_INVALID");
+  try {
+    await sharp(bytes, {failOn:"warning", limitInputPixels:32000000}).resize(1,1).raw().toBuffer();
+  } catch { throw fault("IMAGE_OUTPUT_INVALID"); }
+  return bytes;
 }
 
-export async function generateCodexImage(exec, { cwd, prompt, reference, signal }) {
+async function collect(thread, signal, audit, item) {
+  const expected = join(thread, item.id.replace(/[^\w-]/g, "_") + ".png");
+  if (item.savedPath != null && item.savedPath !== expected) throw fault("IMAGE_OUTPUT_INVALID");
+  let inline;
+  if (item.result) {
+    if (typeof item.result !== "string" || item.result.length > Math.ceil(maxBytes / 3) * 4)
+      throw fault("IMAGE_OUTPUT_INVALID");
+    const bytes = Buffer.from(item.result, "base64");
+    if (bytes.toString("base64") !== item.result) throw fault("IMAGE_OUTPUT_INVALID");
+    inline = await validate(bytes);
+    audit.source = "result";
+  }
+  if (!inline && !item.savedPath) throw fault("IMAGE_OUTPUT_MISSING");
+  let code = "IMAGE_OUTPUT_MISSING";
+  for (const ms of inline ? [0] : [0, 100, 250, 500, 1000, 1500]) {
+    if (ms) await delay(ms, undefined, {signal});
+    try {
+      if (await realpath(thread) !== thread) throw fault("IMAGE_OUTPUT_INVALID");
+      audit.directory = true;
+      const files = (await readdir(thread, {withFileTypes:true})).filter(f => f.name.endsWith(".png"));
+      audit.pngs = files.length;
+      if (files.length > 1) throw fault("IMAGE_OUTPUT_AMBIGUOUS");
+      if (!files.length) continue;
+      if (!files[0].isFile() || join(thread, files[0].name) !== expected) throw fault("IMAGE_OUTPUT_INVALID");
+      const source = join(thread, files[0].name);
+      const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const original = await handle.stat();
+        code = "IMAGE_OUTPUT_INVALID";
+        if (!original.isFile() || original.nlink !== 1 || original.size > maxBytes) throw fault(code);
+        const bytes = await handle.readFile();
+        if (inline && !inline.equals(bytes)) throw fault(code);
+        if (bytes.length !== original.size) continue;
+        if (!inline) {
+          try { await validate(bytes); }
+          catch (error) {
+            if (error.code !== code) throw error;
+            continue;
+          }
+        }
+        audit.source = inline ? "result+file" : "file";
+        return {source, original, bytes:inline ?? bytes};
+      } finally { await handle.close(); }
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  if (inline) return {bytes:inline};
+  throw fault(code);
+}
+
+export async function generateCodexImage({ cwd, prompt, reference, signal, audit = {} }) {
+  const started = Date.now();
   const home = homedir();
   const codexHome = resolve(process.env.CODEX_HOME || join(home, ".codex"));
   const dir = await mkdtemp(join(tmpdir(), "pi-codex-image-"));
-  // Only the official CLI reads the existing ChatGPT login. No API credentials or endpoint overrides.
-  const args = ["-i", `HOME=${home}`, `PATH=${process.env.PATH}`, `CODEX_HOME=${codexHome}`, "LANG=C.UTF-8", "codex"];
   try {
-    const ref = reference ? await realpath(resolve(cwd, reference)) : null;
+    const ref = reference ? await realpath(reference.startsWith("~/") ? join(home, reference.slice(2)) :
+      resolve(cwd, reference)) : null;
     if (ref && !(await lstat(ref)).isFile()) throw new Error("Референс должен быть файлом.");
-    const auth = await exec("/usr/bin/env", [...args, "login", "status"], { cwd: dir, signal, timeout: 10000 });
-    if (auth.code !== 0 || !/^Logged in using ChatGPT\s*$/m.test(`${auth.stdout}\n${auth.stderr}`))
-      throw new Error(loginHelp);
-    const cmd = [...args, "-a", "never", "exec", "--ephemeral", "--skip-git-repo-check",
-      "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--json",
-      "-c", "forced_login_method=\"chatgpt\"", "-c", "model_provider=\"openai\"",
-      "-c", "web_search=\"disabled\"", "--enable", "image_generation",
-      "--disable", "shell_tool", "--disable", "multi_agent", "--disable", "plugins", "--disable", "apps",
-      "--disable", "hooks"];
-    if (ref) cmd.push("--image", ref);
-    cmd.push("--", "Use the built-in OpenAI image generation tool exactly once to create one image. " +
-      "Use the attached image as the reference if supplied. No shell, API key, fallback or retries. " +
-      "Let Codex save its own image; do not copy it. If generation fails, report the reason.\n" + prompt);
-    const images = join(codexHome, "generated_images");
-    const ephemeral = process.env.PI_EPHEMERAL_CODEX_IMAGES === "1";
-    const existing = ephemeral ? new Set(await readdir(images).catch(error => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    })) : null;
-    const result = await exec("/usr/bin/env", cmd, { cwd: dir, signal, timeout: 360000 });
-    const events = result.stdout.trim().split("\n").filter(Boolean).map(line => {
-      try { return JSON.parse(line); } catch { return {}; }
-    });
-    const threads = events.filter(e => e.type === "thread.started");
-    const diagnostic = [result.stderr, ...events.map(e => e.error?.message || e.message || e.item?.text || "")].join("\n");
-    if (result.code !== 0 || !events.some(e => e.type === "turn.completed") ||
-        events.some(e => e.type === "turn.failed") || threads.length !== 1 || !uuid.test(threads[0].thread_id))
-      throw failure(diagnostic);
-    // The CLI stores built-in tool output by thread ID. Never trust paths in model text.
-    const id = threads[0].thread_id;
-    const thread = join(images, id);
-    if (existing && (existing.has(id) || await realpath(thread) !== thread)) throw failure(diagnostic);
-    const files = await readdir(thread, { withFileTypes: true }).catch(() => []);
-    const pngs = files.filter(f => f.isFile() && f.name.endsWith(".png"));
-    if (pngs.length !== 1) throw failure(diagnostic);
-    const source = join(thread, pngs[0].name);
-    const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
-    const original = await handle.stat();
-    try {
-      const signature = Buffer.alloc(8);
-      await handle.read(signature, 0, signature.length, 0);
-      if (!signature.equals(Buffer.from("89504e470d0a1a0a", "hex"))) throw failure("");
-    } finally { await handle.close(); }
     const output = resolve(process.env.PI_STUDIO_IMAGE_DIR || join(cwd, "data/pi-manual"));
+    const work = process.env.PI_STUDIO_WORK_DIR;
+    const journal = work && output === join(work, "images") ? join(dirname(work), "images.jsonl") : null;
+    const preserved = journal && join(dirname(journal), "generated");
+    const request = hash(JSON.stringify([prompt, ref && hash(await readFile(ref))]));
+    if (journal) {
+      const saved = await readFile(journal, "utf8").catch(e => { if (e.code !== "ENOENT") throw e; return ""; });
+      for (const line of saved.split("\n").filter(Boolean)) {
+        const entry = JSON.parse(line);
+        if (entry.request !== request || !/^pi-image-[a-f0-9-]{36}\.png$/.test(entry.name)) continue;
+        const path = join(output, entry.name);
+        const info = await lstat(path).catch(e => { if (e.code !== "ENOENT") throw e; });
+        if (!info || !info.isFile() || info.nlink !== 1 || info.size > maxBytes ||
+            await realpath(path) !== path || hash(await readFile(path)) !== entry.digest)
+          throw fault("IMAGE_OUTPUT_INVALID");
+        Object.assign(audit, {status:"reused", thread:entry.thread});
+        return {path, thread:entry.thread, audit};
+      }
+    }
+    const images = join(codexHome, "generated_images");
+    const item = await requestImage({
+      dir, codexHome, prompt, reference:ref, signal, audit,
+      async beforeTurn(id) {
+        await mkdir(images, {recursive:true, mode:0o700});
+        if (await realpath(images) !== images) throw fault("IMAGE_OUTPUT_INVALID");
+        if ((await readdir(images)).includes(id)) throw fault("IMAGE_OUTPUT_AMBIGUOUS");
+      },
+    });
+    const id = audit.thread;
+    const thread = join(images, id);
+    Object.assign(audit, {directory:false, pngs:0});
+    const {source, original, bytes} = await collect(thread, signal, audit, item);
+    audit.bytes = bytes.length;
+    if (signal?.aborted) throw fault("IMAGE_CANCELLED");
     await mkdir(output, { recursive: true });
     if (await realpath(output) !== output) throw new Error("Недопустимый каталог изображений.");
     const path = join(output, `pi-image-${randomUUID()}.png`);
-    await copyFile(source, path, constants.COPYFILE_EXCL);
-    if (existing) {
+    await writeFile(path, bytes, {flag:"wx",mode:0o600});
+    if (journal) {
+      await mkdir(preserved, {recursive:true, mode:0o700});
+      await writeFile(join(preserved,basename(path)), bytes, {flag:"wx",mode:0o600});
+      await appendFile(journal, JSON.stringify({
+        request, name:basename(path), thread:id, digest:hash(bytes),
+      }) + "\n", {mode:0o600});
+    }
+    if (source && process.env.PI_EPHEMERAL_CODEX_IMAGES === "1") {
       const current = await lstat(source);
       const copy = await lstat(path);
       if (await realpath(thread) === thread && current.isFile() && current.nlink === 1 &&
@@ -82,6 +134,16 @@ export async function generateCodexImage(exec, { cwd, prompt, reference, signal 
         await unlink(source);
       }
     }
-    return { path, thread: threads[0].thread_id };
-  } finally { await rm(dir, { recursive: true, force: true }); }
+    audit.status = "saved";
+    return { path, thread:id, audit };
+  } catch (error) {
+    audit.status = "failed";
+    audit.code = signal?.aborted ? "IMAGE_CANCELLED" :
+      error.code?.startsWith("IMAGE_") ? error.code : "IMAGE_IO_ERROR";
+    if (signal?.aborted) throw fault("IMAGE_CANCELLED");
+    throw error;
+  } finally {
+    audit.elapsedMs = Date.now() - started;
+    await rm(dir, { recursive: true, force: true });
+  }
 }

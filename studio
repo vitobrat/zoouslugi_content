@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Build locally, stream Docker images over SSH, then log in interactively.
+set -euo pipefail
+cd "$(dirname "$0")"
+state=.runtime/portable
+project="${PI_DEPLOY_PROJECT:-pi-studio}"
+host="${2:-}"
+[[ "$project" =~ ^[a-z0-9][a-z0-9_-]{0,47}$ ]] || exit 2
+if [[ "${1:-}" != build && ! "$host" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_@.-]*$ ]]; then
+    echo "Используйте ./studio build, ./studio deploy user@server или ./studio auth user@server" >&2
+    exit 2
+fi
+
+case "${1:-}" in
+build)
+    test -s content_skills/advertising-creative-ru/references/local-example.jpg || {
+        echo "Не найден локальный эталон рекламного навыка. Запустите сборку на машине владельца." >&2
+        exit 1
+    }
+    mkdir -p "$state"
+    tmp="$(mktemp -d "$state/build.XXXXXXXX")"
+    trap 'rm -rf "$tmp"' EXIT
+    tag="release-$(date -u +%Y%m%d%H%M%S)-$(od -An -N4 -tx1 /dev/urandom | tr -d " \n")"
+    export PI_IMAGE_TAG="$tag"
+    scripts/prepare-server-materials.sh "${PI_RULES_DIR:-../zoouslugi_ai_rules}" \
+        "${PI_SKILLS_DIR:-$HOME/.agents/skills}" "$tmp/materials"
+    for service in minio web worker; do docker compose build "$service"; done
+    phoenix="$(docker compose config --images phoenix)"
+    docker image inspect "$phoenix" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$phoenix"
+    docker tag "$phoenix" "pi-studio-phoenix:$tag"
+
+    # Only the curated inputs below enter the final build context.
+    mkdir -p "$tmp/runtime/deploy" "$tmp/runtime/scripts"
+    cp compose.yaml deploy/compose.override.yaml deploy/install.sh "$tmp/runtime/"
+    cp deploy/worker-seccomp.json "$tmp/runtime/deploy/"
+    cp scripts/server-{auth,secrets,backup,restore}.sh "$tmp/runtime/scripts/"
+    cp tests/verify_reference_browser.mjs "$tmp/"
+    chmod -R a+rX "$tmp/runtime" "$tmp/verify_reference_browser.mjs"
+    docker build --platform linux/amd64 --build-arg "WORKER=pi-studio-worker:$tag" \
+        -f deploy/portable.Dockerfile -t "pi-studio-portable:$tag" "$tmp"
+    echo "$tag" > "$tmp/release"
+    mv "$tmp/release" "$state/release"
+    echo "Сборка $tag готова. Далее: ./studio deploy user@server"
+    ;;
+deploy)
+    [[ -s "$state/release" ]] || { echo "Сначала выполните ./studio build" >&2; exit 1; }
+    tag="$(<"$state/release")"
+    [[ "$tag" =~ ^release-[0-9]{14}-[a-f0-9]{8}$ ]] || exit 2
+    images=(pi-studio-{minio,web,portable,phoenix}:"$tag")
+    ids="$(docker image inspect --format "{{.Id}}" "${images[@]}")"
+    mapfile -t digests <<< "$ids"
+    control="$(mktemp -d)"
+    trap 'ssh -S "$control/ssh" -O exit -- "$host" >/dev/null 2>&1 || true; rmdir "$control"' EXIT
+    remote=(ssh -T -S "$control/ssh" -o ControlMaster=auto -o ControlPersist=60 -o ServerAliveInterval=30 -- "$host")
+    present="$("${remote[@]}" "docker info >/dev/null && for id in ${digests[*]}; do
+        docker image inspect --format '{{.Id}}' \"\$id\" 2>/dev/null || true
+    done" </dev/null)"
+    # Each completed image is reusable after an interrupted deployment.
+    for i in "${!images[@]}"; do
+        if grep -Fqx "${digests[i]}" <<< "$present"; then
+            echo "На сервере уже есть ${images[i]}"
+        else
+            echo "Передаю ${images[i]} на $host…"
+            docker image save "${images[i]}" | gzip -1 | "${remote[@]}" "docker image load"
+        fi
+    done
+    # Start the installer from this exact build, even if the checkout has changed.
+    "${remote[@]}" "installer=\$(docker run --rm --network none --pull never ${digests[2]} cat /opt/studio/install.sh) && \
+        test -n \"\$installer\" && bash -c \"\$installer\" studio $project $tag ${digests[*]}" </dev/null
+    echo "Далее: ./studio auth $host"
+    ;;
+auth)
+    exec ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:18000:127.0.0.1:8000 \
+        -L 127.0.0.1:16006:127.0.0.1:6006 -- "$host" \
+        "cd -P ~/.local/share/$project/current && scripts/server-auth.sh login && \
+        echo 'Студия: http://127.0.0.1:18000/   Phoenix: http://127.0.0.1:16006/' && \
+        echo 'Оставьте терминал открытым. Enter закроет туннель, студия продолжит работать.' && read -r done"
+    ;;
+*)
+    echo "Команды: ./studio build | ./studio deploy user@server | ./studio auth user@server" >&2
+    exit 2
+    ;;
+esac

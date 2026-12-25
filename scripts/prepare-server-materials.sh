@@ -8,7 +8,7 @@ out="${3:-.runtime/server-materials}"
 mkdir -p "$(dirname "$out")"
 tmp="$(mktemp -d "$(dirname "$out")/.materials.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/rules" "$tmp/skills"
+mkdir -p "$tmp/rules" "$tmp/visual-skills"
 
 copy_tree() {
     local from="$1" to="$2"
@@ -34,16 +34,15 @@ for file in AGENTS.md project_essence.md product_facts.md strategy.md voice.md b
 done
 copy_tree "$rules" "$tmp/rules" design-preview pet_knowledgebase references/design.md
 selected=(hyperframes hyperframes-core hyperframes-animation hyperframes-keyframes hyperframes-creative
-          hyperframes-audio hyperframes-cli hyperframes-registry hyperframes-studio motion-graphics
-          general-video faceless-explainer embedded-captions figma media-use music-to-video
-          pr-to-video product-launch-video remotion-to-hyperframes slideshow talking-head-recut)
-copy_tree "$skills" "$tmp/skills" "${selected[@]}"
-for name in "${selected[@]}"; do test -s "$tmp/skills/$name/SKILL.md"; done
+          hyperframes-cli hyperframes-registry hyperframes-studio)
+copy_tree "$skills" "$tmp/visual-skills" "${selected[@]}"
+for name in "${selected[@]}"; do test -s "$tmp/visual-skills/$name/SKILL.md"; done
 (
     cd "$tmp"
-    find rules skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
-    expected=638634f6575dd2e54d0bcb123f55a7e1d46c0e91424970f46383d50969074625
-    actual="$(grep "  skills/" SHA256SUMS | sha256sum)"
+    find rules visual-skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
+    expected=5ca67835de501fb519c4c28decbdc73d6e62ef0f5352c73bbd5bbc1b926ee848
+    # Verify against the original release manifest after normalizing the mount name.
+    actual="$(sed -n 's/  visual-skills\//  skills\//p' SHA256SUMS | sha256sum)"
     [[ "${actual%% *}" == "$expected" ]] || {
         echo "Shared skills differ from the approved release." >&2; exit 1; }
 )

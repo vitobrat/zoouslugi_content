@@ -5,6 +5,7 @@ import os
 import tempfile
 import threading
 from pathlib import Path
+from typing import BinaryIO
 
 import urllib3
 from minio import Minio
@@ -55,7 +56,7 @@ class MinioObjects:
             self._ready = True
 
     def put(self, path: Path, key: str, name: str) -> dict:
-        """Store, then verify recorded object metadata before returning a descriptor."""
+        """Verify metadata and readable bytes before confirming an upload."""
         _object_key(key)
         if not name or Path(name).name != name or "\\" in name or not name.isprintable():
             raise ValueError("Недопустимое имя файла.")
@@ -74,34 +75,40 @@ class MinioObjects:
             saved = client.stat_object(self.bucket, remote)
             if saved.size != size or saved.metadata.get("x-amz-meta-sha256") != digest:
                 raise ObjectStoreError("MinIO не подтвердил файл.")
+            descriptor = {"name": name, "key": remote, "size": size, "sha256": digest}
+            self._read_verified(descriptor)
         except (S3Error, urllib3.exceptions.HTTPError, OSError) as error:
             raise ObjectStoreError("MinIO не сохранил файл. Проверьте подключение и доступ к хранилищу.") from error
-        return {"name": name, "key": remote, "size": size, "sha256": digest}
+        return descriptor
+
+    def _read_verified(self, descriptor: dict, handle: BinaryIO | None = None) -> None:
+        """Hash a bounded stream, optionally staging verified downloads."""
+        response = self._connected().get_object(self.bucket, descriptor["key"])
+        try:
+            digest, size = hashlib.sha256(), 0
+            for chunk in response.stream(1024 * 1024):
+                size += len(chunk)
+                if size > descriptor["size"]:
+                    raise ObjectStoreError("Размер сохранённого файла не совпадает.")
+                digest.update(chunk)
+                if handle is not None:
+                    handle.write(chunk)
+        finally:
+            response.close()
+            response.release_conn()
+        if size != descriptor["size"] or digest.hexdigest() != descriptor["sha256"]:
+            raise ObjectStoreError("Проверка содержимого сохранённого файла не прошла.")
 
     def fetch(self, descriptor: dict, destination: Path) -> None:
         """Atomically restore verified bytes; a partial transfer is never published."""
         key = descriptor["key"]
         _object_key(key)
-        client = self._connected()
         destination.parent.mkdir(parents=True, exist_ok=True)
         temp = None
         try:
             with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
                 temp = Path(handle.name)
-                response = client.get_object(self.bucket, key)
-                try:
-                    digest, size = hashlib.sha256(), 0
-                    for chunk in response.stream(1024 * 1024):
-                        size += len(chunk)
-                        if size > descriptor["size"]:
-                            raise ObjectStoreError("Размер сохранённого файла не совпадает.")
-                        digest.update(chunk)
-                        handle.write(chunk)
-                finally:
-                    response.close()
-                    response.release_conn()
-            if size != descriptor["size"] or digest.hexdigest() != descriptor["sha256"]:
-                raise ObjectStoreError("Проверка содержимого сохранённого файла не прошла.")
+                self._read_verified(descriptor, handle)
             temp.replace(destination)
         except (S3Error, urllib3.exceptions.HTTPError, OSError) as error:
             raise ObjectStoreError("Файл из MinIO недоступен. Проверьте подключение к хранилищу.") from error

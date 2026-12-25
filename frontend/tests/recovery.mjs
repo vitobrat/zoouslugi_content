@@ -44,6 +44,9 @@ async function handle(req, res) {
   const [, , , kind, id, action] = url.pathname.split("/");
   if (req.method === "GET") {
     if (kind === "runtime") return json(runtime);
+    if (kind === "codex-models") return json({
+      default: { model: "gpt-6.3-astra", thinking: "high" }, models: { "gpt-6.3-astra": ["high"] },
+    });
     if (kind === "ideas" && id === idea.id) return json(idea);
     if (kind === "generations" && !id) return json([...generations.values()]);
     if (kind === "generations" && generations.has(id)) return detailOffline ? json({}, 503) : json(generations.get(id));

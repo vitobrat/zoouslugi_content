@@ -35,6 +35,7 @@ export interface Generation extends GenerationRow {
 }
 
 export interface CreativeRow {
+  readonly currentId: string | null;
   readonly direction?: string;
   readonly planningCount?: number;
   readonly id: string;
@@ -105,7 +106,6 @@ export interface Creative extends CreativeRow {
   readonly ideaId: string;
   readonly mode: Mode;
   readonly originalId: string | null;
-  readonly currentId: string | null;
   readonly versions: readonly Version[];
   readonly messages: readonly ChatMessage[];
 }
@@ -113,13 +113,13 @@ export interface Creative extends CreativeRow {
 /** Absolute field values make metadata updates safe to repeat after a lost reply. */
 export type Mutation =
   | { kind: "generate"; text: string; mode: Mode; files: readonly File[]; ideaCount: number; planStyles?: boolean; codex?: CodexSelection }
-  | { kind: "editIdea"; ideaId: string; title: string; description: string; steps: readonly string[] }
+  | { kind: "editIdea"; ideaId: string; expectedRevision: number; title: string; description: string; steps: readonly string[] }
   | { kind: "deleteIdea" | "retryIdea"; ideaId: string }
-  | { kind: "revise"; ideaId: string; note: string }
+  | { kind: "revise"; ideaId: string; expectedRevision: number; note: string }
   | { kind: "batch"; ideaId: string; note: string; expectedRevision: number; creativeCount: number }
   | { kind: "rename"; creativeId: string; title: string }
   | { kind: "favorite"; creativeId: string; favorite: boolean }
-  | { kind: "message"; creativeId: string; text: string }
+  | { kind: "message"; creativeId: string; text: string; expectedVersionId?: string }
   | { kind: "deleteCreative" | "retryCreative" | "restore"; creativeId: string };
 
 export const mutationKey = (command: Mutation) =>

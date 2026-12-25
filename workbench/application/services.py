@@ -124,25 +124,33 @@ class Workbench:
         else:
             await self.tx.run(action)
 
-    async def edit_idea(self, key: str, raw: dict, token: str | None = None) -> None:
+    async def edit_idea(self, key: str, raw: dict, token: str | None = None,
+                        *, expected_revision: int | None = None) -> None:
         """Append a manual draft outside active authoring."""
         def edit(repo):
             generation_id, idea = repo.idea(key)
-            idea.edit(Draft.parse(raw, repo.generation(generation_id).mode))
+            idea.edit(Draft.parse(raw, repo.generation(generation_id).mode), expected_revision)
             repo.idea_save(idea)
 
-        await self._change(token, fingerprint("edit", key, raw), edit)
+        intent = ("edit", key, raw)
+        if expected_revision is not None:
+            intent += (expected_revision,)
+        await self._change(token, fingerprint(*intent), edit)
 
-    async def revise(self, key: str, idea_id: str, note: str) -> None:
+    async def revise(self, key: str, idea_id: str, note: str, *, expected_revision: int | None = None) -> None:
         """Commission a text-only revision of the current draft."""
         note = text(note)
 
         def admit(repo):
             generation_id, idea = repo.idea(idea_id)
-            context = arguments(repo.generation(generation_id), idea.slot, note, idea=idea.selected(), base=idea.last_result)
+            context = arguments(repo.generation(generation_id), idea.slot, note,
+                                idea=idea.selected(expected_revision), base=idea.last_result)
             enqueue(repo, idea, "revise_idea", idea_id, {**context, "direction": idea.direction})
 
-        await self.command(key, fingerprint("revise", idea_id, note), admit)
+        intent = ("revise", idea_id, note)
+        if expected_revision is not None:
+            intent += (expected_revision,)
+        await self.command(key, fingerprint(*intent), admit)
 
     async def batch(self, key: str, idea_id: str, note: str, expected_revision: int | None = None,
                     creative_count: int = MAX_CREATIVES) -> None:
@@ -187,21 +195,25 @@ class Workbench:
 
         await self.command(key, fingerprint("retry", kind, owner), admit)
 
-    async def message(self, key: str, creative_id: str, note: str) -> None:
+    async def message(self, key: str, creative_id: str, note: str, *, expected_version_id: str | None = None) -> None:
         """Buffer the turn even while the original is being created."""
         def admit(repo):
             idea_id, creative = repo.creative(creative_id)
-            creative.post(key, note)
+            creative.post(key, note, expected_version_id)
             repo.creative_save(creative)
             schedule_chat(repo, idea_id, creative)
 
-        await self.command(key, fingerprint("message", creative_id, note), admit)
+        intent = ("message", creative_id, note)
+        if expected_version_id is not None:
+            intent += (expected_version_id,)
+        await self.command(key, fingerprint(*intent), admit)
 
     async def restore(self, key: str, creative_id: str) -> None:
         """Select version one without scheduling external work."""
         def select(repo):
             _, creative = repo.creative(creative_id)
-            creative.restore()
+            original = repo.version(creative.original_id, creative.id) if creative.original_id else None
+            creative.restore(original)
             repo.creative_save(creative)
 
         await self.command(key, fingerprint("restore", creative_id), select)

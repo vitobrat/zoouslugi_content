@@ -23,18 +23,27 @@ def binding(job: dict) -> str:
 
 def save(root: Path, stage: Path, receipt: dict) -> bool:
     """Seal a stopped workspace atomically, including images made before HTML exists."""
-    if not receipt.get("draft_binding") or receipt["phase"] == "restore":
+    if not receipt.get("draft_binding"):
+        return False
+    parent = receipt.get("retry_parent")
+    drafts = root / "drafts"
+    if receipt["phase"] == "restore" and (not parent or not (drafts / str(UUID(parent))).is_dir()):
         return False
     work = stage / "work"
     if work.resolve() != work or not work.is_dir():
         return False
-    drafts = root / "drafts"
     drafts.mkdir(mode=0o700, exist_ok=True)
     target = drafts / str(UUID(receipt["id"]))
     if target.exists():
         return True
     with tempfile.TemporaryDirectory(dir=drafts) as raw:
         folder = Path(raw)
+        if receipt["phase"] == "restore":
+            # No author ran. Retain the previous draft, never the partial workspace.
+            link = {"job": receipt["id"], "binding": receipt["draft_binding"], "restore_parent": parent}
+            (folder / "manifest.json").write_text(json.dumps(link))
+            folder.rename(target)
+            return True
         files = {}
         total = 0
         for images in (stage / "generated", work / "images"):
@@ -85,10 +94,19 @@ def restore(root: Path, stage: Path, job: dict) -> dict | None:
     folder = root / "drafts" / str(UUID(job["retry_parent"]))
     if not folder.exists():
         return None
-    regular(folder / "manifest.json", MAX_JSON)
-    manifest = json.loads((folder / "manifest.json").read_bytes())
-    if manifest["job"] != job["retry_parent"] or manifest["binding"] != binding(job):
-        raise ValueError("Черновик относится к другой версии работы.")
+    expected_binding = binding(job)
+    seen = {job["id"]}
+    while True:
+        if folder.name in seen:
+            raise ValueError("Нарушена цепочка восстановления черновика.")
+        seen.add(folder.name)
+        regular(folder / "manifest.json", MAX_JSON)
+        manifest = json.loads((folder / "manifest.json").read_bytes())
+        if manifest["job"] != folder.name or manifest["binding"] != expected_binding:
+            raise ValueError("Черновик относится к другой версии работы.")
+        if "restore_parent" not in manifest:
+            break
+        folder = root / "drafts" / str(UUID(manifest["restore_parent"]))
     work = stage / "work"
     for name, expected in manifest["files"].items():
         if (name not in {"source.zip", "result.json", "images.jsonl", "confirmed.json"}

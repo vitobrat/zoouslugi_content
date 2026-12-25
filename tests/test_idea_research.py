@@ -108,3 +108,27 @@ def test_public_preview_cache_coalesces_only_same_page_and_brief(tmp_path):
                                     [1, 1, 2]))
         assert sum(bool(row.get("cached")) for row in results) == 1
     assert len(calls) == 4
+
+
+def test_view_aliases_share_only_the_same_shortcode_page_and_time(tmp_path, monkeypatch):
+    """Keep the caller's URL while sharing the physical read across aliases."""
+    refs = pytest.importorskip("pi_runtime.instagram_reference")
+    first = "https://www.instagram.com/p/Abc/"
+    alias = "https://instagram.com/reel/Abc"
+    calls = []
+
+    def inspect(url, start, at):
+        calls.append((url, start, at))
+        return {"source": url, "frames": [{"label": str(start)}]}
+
+    monkeypatch.setattr(refs, "inspect_post", inspect)
+    urls = [first, alias] * 5
+    with ThreadPoolExecutor(10) as pool:
+        rows = list(pool.map(lambda url: refs.shared_view(tmp_path, url, 1, None), urls))
+    assert [row["source"] for row in rows] == urls
+    assert len(calls) == 1 and sum(bool(row.get("cached")) for row in rows) == 9
+    for url, start, at in ((first, 2, None), (alias, 1, 0), (alias.lower(), 1, None)):
+        assert not refs.shared_view(tmp_path, url, start, at).get("cached")
+    with pytest.raises(ValueError):
+        refs.shared_view(tmp_path, first + "?invalid", 1, None)
+    assert len(calls) == 4

@@ -11,21 +11,31 @@ from pi_runtime.sandbox import controlled_process, sandbox_command
 from pi_runtime.render_error import describe
 
 
-def verify_video(path: Path) -> None:
-    """Require a timed H.264 video stream in an MP4 container."""
+def _inspect(path: Path, args: list[str], timeout: int) -> bytes:
+    """Run a bounded read-only media check in the renderer sandbox."""
     with tempfile.TemporaryDirectory(prefix="pi-probe-") as directory:
-        command = sandbox_command(Path(directory), [
-            "/app/node_modules/@ffprobe-installer/linux-x64/ffprobe", "-v", "error",
-            "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height",
-            "-of", "json", "/input.mp4",
-        ])
+        command = sandbox_command(Path(directory), args)
         split = command.index("--")
         command[split:split] = ["--ro-bind", str(path.resolve(strict=True)), "/input.mp4"]
-        report = json.loads(controlled_process(command, timeout=30).stdout)
+        return controlled_process(command, timeout=timeout).stdout
+
+
+def verify_video(path: Path) -> None:
+    """Require a timed H.264 MP4 with decodable video and audio packets."""
+    report = json.loads(_inspect(path, [
+        "/app/node_modules/@ffprobe-installer/linux-x64/ffprobe", "-v", "error",
+        "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height",
+        "-of", "json", "/input.mp4",
+    ], timeout=30))
     if not ("mp4" in report["format"]["format_name"].split(",") and float(report["format"].get("duration", 0)) > 0
             and any(s["codec_type"] == "video" and s["codec_name"] == "h264" and s.get("width") and s.get("height")
                     for s in report["streams"])):
         raise ValueError("Нужен воспроизводимый MP4 с видеодорожкой H.264.")
+    # Fast-start headers can survive a truncated final packet.
+    _inspect(path, [
+        "/app/node_modules/@ffmpeg-installer/linux-x64/ffmpeg", "-v", "error", "-xerror",
+        "-abort_on", "empty_output", "-i", "/input.mp4", "-map", "0:v", "-map", "0:a?", "-f", "null", "-",
+    ], timeout=90)
 
 
 def _process(source: Path, destination: Path | None) -> None:

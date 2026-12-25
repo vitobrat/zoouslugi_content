@@ -12,6 +12,7 @@ interface IdeaDTO {
   revision: number; title: string; description: string; steps: string[];
 }
 interface CreativeDTO {
+  current_id: string | null;
   id: string; slot: number; title: string; status: Status; error: string | null; favorite: boolean;
   direction?: string; planning_count?: number;
 }
@@ -28,7 +29,7 @@ export interface IdeaDetailDTO extends IdeaDTO {
   } | null;
 }
 export interface CreativeDetailDTO extends CreativeDTO {
-  idea_id: string; mode: Mode; original_id: string | null; current_id: string | null;
+  idea_id: string; mode: Mode; original_id: string | null;
   versions: VersionDTO[]; messages: { id: string; role: string; text: string; status: string }[];
 }
 export type { GenerationDTO, IdeaDTO, CreativeDTO };
@@ -78,7 +79,8 @@ export class WorkbenchApi extends BaseApi {
     } else if ("ideaId" in c) {
       const url = path("ideas", c.ideaId);
       if (c.kind === "editIdea") {
-        await this.http.patch(url, { title: c.title, description: c.description, steps: c.steps }, config);
+        await this.http.patch(url, { title: c.title, description: c.description, steps: c.steps,
+          expected_revision: c.expectedRevision }, config);
       } else if (c.kind === "deleteIdea") {
         await this.http.delete(url, config);
       } else if (c.kind === "retryIdea") {
@@ -86,7 +88,7 @@ export class WorkbenchApi extends BaseApi {
       } else if (c.kind === "batch") {
         await post(`${url}/batches`, { id, note: c.note, expected_revision: c.expectedRevision, creative_count: c.creativeCount });
       } else if (c.kind === "revise") {
-        await post(`${url}/revisions`, { id, note: c.note });
+        await post(`${url}/revisions`, { id, note: c.note, expected_revision: c.expectedRevision });
       }
     } else {
       const url = path("creatives", c.creativeId);
@@ -94,7 +96,7 @@ export class WorkbenchApi extends BaseApi {
         case "rename": await this.http.patch(url, { title: c.title }, config); break;
         case "favorite": await this.http.patch(url, { favorite: c.favorite }, config); break;
         case "deleteCreative": await this.http.delete(url, config); break;
-        case "message": await post(`${url}/messages`, { id, text: c.text }); break;
+        case "message": await post(`${url}/messages`, { id, text: c.text, expected_version_id: c.expectedVersionId }); break;
         case "retryCreative": await post(`${url}/retry`, { id }); break;
         case "restore": await post(`${url}/restore`, { id }); break;
       }

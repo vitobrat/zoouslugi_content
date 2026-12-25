@@ -105,7 +105,11 @@ export const useWorkbench = create<Store>()((set, get) => {
         try {
           await journal.finish(receipt, reason);
           observed.set(receipt.key, receipt.id);
-          if (conflict && "ideaId" in receipt.command) await get().load("idea", receipt.command.ideaId, true);
+          const command = receipt.command;
+          if (status === 409 && (command.kind === "batch" || command.kind === "editIdea" || command.kind === "revise")) {
+            await get().load("idea", command.ideaId, true);
+          }
+          if (status === 409 && receipt.command.kind === "message") await get().load("creative", receipt.command.creativeId, true);
           rejectDraft(receipt, reason);
         } catch { mark(receipt, false); }
         return null;
@@ -191,8 +195,12 @@ export const useWorkbench = create<Store>()((set, get) => {
         unmark(receipt);
         if (pending) mark(pending, false);
         if (head?.id === receipt.id && head.rejection) {
+          if (receipt.command.kind === "message") await get().load("creative", receipt.command.creativeId, true);
           rejectDraft(receipt, head.rejection);
-          if (receipt.command.kind === "batch") await get().load("idea", receipt.command.ideaId, true);
+          const command = receipt.command;
+          if (command.kind === "batch" || command.kind === "editIdea" || command.kind === "revise") {
+            await get().load("idea", command.ideaId, true);
+          }
           return null;
         }
         notice(receipt.owner, "");

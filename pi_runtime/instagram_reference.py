@@ -339,6 +339,17 @@ def inspect_post(url: str, start: int, at: float | None = None) -> dict:
         return {**view(url, start, at), "attempts": 2}
 
 
+def shared_view(group: Path, url: str, start: int, at: float | None) -> dict:
+    """Share one Instagram read by shortcode without changing the caller's URL."""
+    match = LINK.fullmatch(url)
+    if not match:
+        raise ValueError("Нужна прямая ссылка Instagram.")
+    result = shared_read(group, ("shortcode", match[2], start, at), lambda: inspect_post(url, start, at))
+    if "source" in result:
+        result["source"] = url
+    return result
+
+
 if __name__ == "__main__":
     try:
         action, item, param, *extra = sys.argv[1:]
@@ -359,7 +370,7 @@ if __name__ == "__main__":
         elif action == "view":
             start, at = int(param), options.get("at")
             if group := os.environ.get("PI_IDEA_REFERENCE_GROUP"):
-                result = shared_read(Path(group), ("view", item, start, at), lambda: inspect_post(item, start, at))
+                result = shared_view(Path(group), item, start, at)
             else:
                 result = inspect_post(item, start, at)
         else:

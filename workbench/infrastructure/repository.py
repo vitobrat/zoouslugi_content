@@ -1,5 +1,6 @@
 """SQLite repository with atomic claims and read-only public projections."""
 
+import asyncio
 import json
 import logging
 import sqlite3
@@ -20,6 +21,7 @@ WRITERS = WeakValueDictionary()
 WRITERS_GUARD = threading.Lock()
 BUSY_TIMEOUT = 0.75
 BUSY_ATTEMPTS = 6
+_RETRY = object()
 
 
 def _writer_for(path: Path):
@@ -46,12 +48,25 @@ def dump(value: object) -> str:
 class SQLite:
     """One connection per transaction; no transaction spans external I/O."""
 
-    def __init__(self, store: Path):
+    def __init__(self, store: Path, *, worker: bool = False):
         self.path = (store / "requests.sqlite").resolve()
         self._writer = _writer_for(self.path)
+        self._worker = worker
 
     async def run[T](self, fn: Callable[[Repository], T], *, write: bool = True) -> T:
-        return await offload(self._run, fn, write)
+        """Keep worker results in their slots while waiting for SQLite."""
+        attempts = 0
+        delay = 0.02
+        while True:
+            result = await offload(self._run, fn, write)
+            if result is not _RETRY:
+                return result
+            attempts += 1
+            if attempts == BUSY_ATTEMPTS:
+                LOG.warning("SQLite занята. Исполнитель ждёт освобождения базы.")
+            # Release the connection, writer mutex and thread between attempts.
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 0.2)
 
     def _run(self, fn, write):
         with self._writer if write else nullcontext():
@@ -69,12 +84,16 @@ class SQLite:
                         db.commit()
                         return result
                     except sqlite3.OperationalError as error:
-                        if not _busy(error) or (began and not db.in_transaction) or attempt + 1 == BUSY_ATTEMPTS:
+                        if not _busy(error) or (began and not db.in_transaction):
                             raise
                         # Nothing began, or the database-only callback is fully rolled back.
                         # Never retry a commit with an uncertain outcome.
                         if db.in_transaction:
                             db.rollback()
+                        if self._worker:
+                            return _RETRY
+                        if attempt + 1 == BUSY_ATTEMPTS:
+                            raise
                         LOG.debug("SQLite contention in %s, retry %d", fn.__qualname__, attempt + 1)
                 time.sleep(min(0.02 * 2 ** attempt, 0.2))
 
@@ -209,6 +228,7 @@ class SQLiteRepository:
     @staticmethod
     def _creative(state):
         return {**{k: state[k] for k in ("id", "slot", "title", "status", "error", "favorite")},
+                "current_id": state.get("current_id"),
                 "direction": state.get("direction", ""), "planning_count": state.get("planning_count", 0)}
 
     def _generation(self, row, detail):
@@ -252,5 +272,5 @@ class SQLiteRepository:
                                  "description": result["description"], "files": [f["name"] for f in result["files"]]})
             return {**self._creative(asdict(creative)), "mode": self.generation(generation_id).mode,
                     "idea_id": idea_id, "versions": versions, "messages": creative.messages,
-                    "original_id": creative.original_id, "current_id": creative.current_id}
+                    "original_id": creative.original_id}
         raise Missing("Объект не найден.")

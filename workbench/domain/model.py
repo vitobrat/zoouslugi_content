@@ -236,15 +236,17 @@ class Idea(Slot):
         self.revisions.append(draft)
         self.last_result = result
 
-    def selected(self) -> dict:
+    def selected(self, expected_revision: int | None = None) -> dict:
         """Return the snapshot eligible for production."""
+        if expected_revision is not None and expected_revision != len(self.revisions):
+            raise Conflict("Редакция идеи изменилась. Откройте актуальный черновик и сверьте правку.")
         if not self.revisions or self.status in {"queued", "running"}:
             raise Conflict("Дождитесь готовой редакции идеи.")
         return self.revisions[-1]
 
-    def edit(self, draft: Draft) -> None:
+    def edit(self, draft: Draft, expected_revision: int | None = None) -> None:
         """Append a manual revision without changing previous commissions."""
-        previous = self.selected()
+        previous = self.selected(expected_revision)
         if previous != draft.snapshot():
             self.revisions.append(draft.snapshot())
         self.status, self.error = "ready", ""
@@ -305,15 +307,19 @@ class Creative(Slot):
     messages: list[dict] = field(default_factory=list)
     turn_bases: dict[str, tuple[int, str | None]] = field(default_factory=dict)
 
-    def restore(self) -> None:
+    def restore(self, original: Version | None) -> None:
         """Select the original without moving any admitted turns to its branch."""
-        if self.original_id is None:
+        if original is None:
             raise Conflict("Оригинал ещё не готов.")
+        if original.id != self.original_id or original.creative_id != self.id:
+            raise Conflict("Версия не является оригиналом этого креатива.")
         # Older persisted turns have no branch binding. Pin them before switching.
         for turn in self.messages:
             if turn["role"] == "user" and turn["status"] != "ready":
                 self.turn_bases.setdefault(turn["id"], (self.epoch, self.current_id))
         self.current_id = self.original_id
+        if not self.renamed:
+            self.title = original.result["title"]
         self.epoch += 1
 
     def accept(self, version: Version, epoch: int, parent: Version | None) -> bool:
@@ -342,8 +348,10 @@ class Creative(Slot):
             self.title = version.result["title"]
         return True
 
-    def post(self, key: str, note: str) -> None:
+    def post(self, key: str, note: str, expected_version_id: str | None = None) -> None:
         """Save user intent even when the original has not been produced."""
+        if expected_version_id is not None and expected_version_id != self.current_id:
+            raise Conflict("Текущая версия изменилась. Сверьте результат и отправьте сообщение ещё раз.")
         self.messages.append({"id": key, "role": "user", "text": text(note), "status": "queued"})
         self.turn_bases[key] = (self.epoch, self.current_id)
 

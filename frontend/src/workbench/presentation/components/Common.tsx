@@ -9,7 +9,7 @@ export const modeName = (mode: Mode) => mode === "video" ? "Видео" : "Ка�
 export const numberLabel = (index: number) => String(index).padStart(2, "0");
 export const commandNames = {
   generate: "Новая генерация", editIdea: "Изменение идеи", deleteIdea: "Удаление идеи",
-  retryIdea: "Повтор идеи", revise: "Переработка идеи", batch: "Четыре креатива",
+  retryIdea: "Повтор идеи", revise: "Переработка идеи", batch: "Заказ серии",
   rename: "Переименование", favorite: "Отметка креатива", message: "Сообщение",
   deleteCreative: "Удаление креатива", retryCreative: "Повтор креатива", restore: "Возврат к оригиналу",
 } satisfies Record<Mutation["kind"], string>;

@@ -4,6 +4,22 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { generateCodexImage } from "../lib/codex-image.mjs";
 
+/** Accept a canonical HTTP date, not arbitrary strings recognized by Date.parse. */
+function httpDate(value?: string): number | undefined {
+  if (!value || value.length !== 29) return;
+  const date = new Date(value);
+  return date.toUTCString() === value ? date.getTime() : undefined;
+}
+
+/** Report seconds relative to the provider clock when available. */
+function retrySeconds(value?: string, date?: string): number | undefined {
+  if (value && /^\d{1,6}$/.test(value)) return Number(value);
+  const until = httpDate(value);
+  if (until === undefined) return;
+  const delay = Math.ceil((until - (httpDate(date) ?? Date.now())) / 1000);
+  return delay > 0 && delay <= 604800 ? delay : undefined;
+}
+
 export default function studio(pi: ExtensionAPI) {
   // Capture facts that Pi can drop when normalizing HTTP and stream errors.
   const ready = process.env.PI_STUDIO_FENCE_READY;
@@ -22,7 +38,7 @@ export default function studio(pi: ExtensionAPI) {
       status = value >= 400 && value <= 599 ? value : undefined;
       code = undefined;
       const delay = headers?.["retry-after"] ?? headers?.["Retry-After"];
-      retry = delay && /^\d{1,6}$/.test(delay) ? Number(delay) : undefined;
+      retry = retrySeconds(delay, headers?.date ?? headers?.Date);
     });
     pi.on("provider_stream_event", ({data}) => {
       const event = data as {type?:string; code?:string; error?:{code?:string}; response?:{error?:{code?:string}}};

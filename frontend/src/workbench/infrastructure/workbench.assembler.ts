@@ -18,6 +18,7 @@ const ideaRow = (r: IdeaDTO): IdeaRow => ({
   steps: [...r.steps], status: r.status, error: r.error ?? "",
 });
 const creativeRow = (r: CreativeDTO): CreativeRow => ({
+  currentId: r.current_id,
   direction: r.direction, planningCount: r.planning_count,
   id: r.id, slot: r.slot, title: r.title, status: r.status, favorite: r.favorite, error: r.error ?? "",
 });
@@ -38,7 +39,7 @@ export const assemble = {
     })),
   }),
   creative: (r: CreativeDetailDTO): Creative => ({
-    ...creativeRow(r), ideaId: r.idea_id, mode: r.mode, originalId: r.original_id, currentId: r.current_id,
+    ...creativeRow(r), ideaId: r.idea_id, mode: r.mode, originalId: r.original_id,
     messages: r.messages.map((m) => ({ ...m })),
     versions: r.versions.map((v) => new Version(v.id, v.parent_id, v.number, v.description,
       v.files.map((name) => ({ name, url: versionFileUrl(v.id, name) })))),

@@ -114,10 +114,8 @@ export async function generateCodexImage({ cwd, prompt, reference, signal, audit
     const {source, original, bytes} = await collect(thread, signal, audit, item);
     audit.bytes = bytes.length;
     if (signal?.aborted) throw fault("IMAGE_CANCELLED");
-    await mkdir(output, { recursive: true });
-    if (await realpath(output) !== output) throw new Error("Недопустимый каталог изображений.");
     const path = join(output, `pi-image-${randomUUID()}.png`);
-    await writeFile(path, bytes, {flag:"wx",mode:0o600});
+    // Keep the verified image recoverable even if the workspace copy fails.
     if (journal) {
       await mkdir(preserved, {recursive:true, mode:0o700});
       await writeFile(join(preserved,basename(path)), bytes, {flag:"wx",mode:0o600});
@@ -125,6 +123,9 @@ export async function generateCodexImage({ cwd, prompt, reference, signal, audit
         request, name:basename(path), thread:id, digest:hash(bytes),
       }) + "\n", {mode:0o600});
     }
+    await mkdir(output, { recursive: true });
+    if (await realpath(output) !== output) throw new Error("Недопустимый каталог изображений.");
+    await writeFile(path, bytes, {flag:"wx",mode:0o600});
     if (source && process.env.PI_EPHEMERAL_CODEX_IMAGES === "1") {
       const current = await lstat(source);
       const copy = await lstat(path);

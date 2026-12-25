@@ -14,17 +14,17 @@ export function CreativePage({ id }: { id: string }) {
   const [browsing, setBrowsing] = useState<string | null>(null);
   const [rename, setRename] = useState(false);
   const [title, setTitle] = useState("");
-  const [text, setText] = useState("");
+  const [draft, setDraft] = useState<{ text: string; versionId?: string }>({ text: "" });
   const commands = useCommands(paths.creative(id), (receipt) => {
     switch (receipt.command.kind) {
       case "deleteCreative": void navigate(item ? paths.idea(item.ideaId) : paths.home, { replace: true }); break;
       case "rename": setRename(false); break;
-      case "message": setText(""); break;
+      case "message": setDraft({ text: "" }); break;
       case "restore": setBrowsing(null); break;
     }
   }, ({ command }) => {
     if (command.kind === "rename") { setTitle(command.title); setRename(true); }
-    if (command.kind === "message") setText(command.text);
+    if (command.kind === "message") setDraft({ text: command.text, versionId: item?.currentId ?? undefined });
   });
   const version = item?.versions.find((v) => v.id === (browsing || item.currentId));
   const parent = item?.versions.find((v) => v.id === version?.parentId);
@@ -64,8 +64,10 @@ export function CreativePage({ id }: { id: string }) {
             onClick={() => void commands.send({ kind: "restore", creativeId: id })}>Вернуться к оригиналу</button>
         </> : <p className="wb-help">Первый сохранённый результат станет оригиналом.</p>}
       </section>
-      <CreativeChat creative={item} text={text} change={setText} locked={commands.locked("message", id)}
-        send={() => void commands.send({ kind: "message", creativeId: id, text: text.trim() })} />
+      <CreativeChat creative={item} text={draft.text} locked={commands.locked("message", id)}
+        change={(text) => setDraft({ text, versionId: text.trim() ? draft.versionId ?? item.currentId ?? undefined : undefined })}
+        send={() => void commands.send({ kind: "message", creativeId: id, text: draft.text.trim(),
+          expectedVersionId: draft.versionId ?? item.currentId ?? undefined })} />
       <div className="wb-tail"><button className="wb-danger" data-testid="delete-creative" disabled={commands.locked("deleteCreative", id)}
         onClick={() => { if (window.confirm(item.planningCount ? "Отменить подбор для всей серии?" : "Удалить этот креатив из серии?")) void commands.send({ kind: "deleteCreative", creativeId: id }); }}>{item.planningCount ? "Отменить подбор серии" : "Удалить креатив"}</button></div>
     </>}

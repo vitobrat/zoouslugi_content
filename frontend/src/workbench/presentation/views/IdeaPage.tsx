@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useWorkbench } from "../../application/workbench.store";
 import type { CreativeRow, IdeaSource, Mode, Mutation } from "../../domain/workbench";
 import { useCommands } from "../Commands";
 import { Crumbs, modeName, numberLabel, ReadNotice, StatusChip } from "../components/Common";
@@ -23,16 +24,20 @@ function Reference({ item }: {item: IdeaSource}) {
 function TilePreview(props: { row: CreativeRow; mode: Mode; locked: boolean; favorite: () => void }) {
   // A queued chat turn can already have a downloadable original.
   const active = props.row.status === "queued" || props.row.status === "running";
-  const { data } = useSnapshot("creative", props.row.id, active);
-  return <CreativeTile {...props} detail={data} />;
+  const { id, currentId } = props.row;
+  const cachedId = useWorkbench((s) => s.cache.creative[id]?.currentId);
+  const refresh = active || cachedId !== currentId;
+  const { data } = useSnapshot("creative", id, refresh, refresh);
+  return <CreativeTile {...props} detail={data?.currentId === currentId ? data : undefined} />;
 }
 
 /** Edits a text idea independently from the batches produced from its revisions. */
 export function IdeaPage({ id }: { id: string }) {
   const navigate = useNavigate();
   const { data: idea, error, refresh } = useSnapshot("idea", id);
-  const [edit, setEdit] = useState(false);
-  const [revise, setRevise] = useState(false);
+  // Polling may update the page while an older form is still open.
+  const [edit, setEdit] = useState<number | null>(null);
+  const [revise, setRevise] = useState<number | null>(null);
   const [remark, setRemark] = useState("");
   const [note, setNote] = useState("");
   const [creativeCount, setCreativeCount] = useState(4);
@@ -40,8 +45,8 @@ export function IdeaPage({ id }: { id: string }) {
   const commands = useCommands(paths.idea(id), (receipt) => {
     switch (receipt.command.kind) {
       case "deleteIdea": void navigate(idea ? paths.generation(idea.generationId) : paths.home, { replace: true }); break;
-      case "editIdea": setEdit(false); setRejectedEdit(undefined); break;
-      case "revise": setRevise(false); setRemark(""); break;
+      case "editIdea": setEdit(null); setRejectedEdit(undefined); break;
+      case "revise": setRevise(null); setRemark(""); break;
       case "batch": setNote(""); break;
     }
   }, ({ command, id: receiptId }) => {
@@ -49,8 +54,13 @@ export function IdeaPage({ id }: { id: string }) {
       setNote(command.note);
       setCreativeCount(command.creativeCount ?? 4);
     }
-    if (command.kind === "revise") { setRemark(command.note); setRevise(true); setEdit(false); }
-    if (command.kind === "editIdea") { setRejectedEdit({ id: receiptId, draft: command }); setEdit(true); setRevise(false); }
+    if (command.kind === "revise") {
+      setRemark(command.note); setRevise(command.expectedRevision ?? idea?.revision ?? null); setEdit(null);
+    }
+    if (command.kind === "editIdea") {
+      setRejectedEdit({ id: receiptId, draft: command });
+      setEdit(command.expectedRevision ?? idea?.revision ?? null); setRevise(null);
+    }
   });
   const hasDraft = Boolean(idea?.revision);
   const reference = idea?.originalReference;
@@ -75,17 +85,19 @@ export function IdeaPage({ id }: { id: string }) {
       {!hasDraft && <p className="wb-brief">{idea.status === "failed" ? "Сценария пока нет." : "Здесь появятся описание и сценарий, когда автор подготовит идею."}</p>}
       {hasDraft && <>
         <section className="wb-panel"><div className="wb-section-head"><h2>Черновик сценария</h2><span className="wb-counter">Редакция {idea.revision}</span></div>
+          {edit && edit !== idea.revision && <p className="wb-help">Вы правите редакцию {edit}. Скопируйте свои изменения и нажмите «Отмена», чтобы открыть новую редакцию.</p>}
           {edit ? <IdeaEditor key={rejectedEdit?.id || id} idea={rejectedEdit ? { ...idea, ...rejectedEdit.draft } : idea}
-            locked={writing || commands.locked("editIdea", id)} cancel={() => { setEdit(false); setRejectedEdit(undefined); }}
-            save={(title, description, steps) => void commands.send({ kind: "editIdea", ideaId: id, title, description, steps })} />
+            locked={writing || commands.locked("editIdea", id)} cancel={() => { setEdit(null); setRejectedEdit(undefined); }}
+            save={(title, description, steps) => void commands.send({ kind: "editIdea", ideaId: id, expectedRevision: edit, title, description, steps })} />
           : <><p className="wb-description preserve-lines">{idea.description}</p>
             <ol className="wb-steps">{idea.steps.map((step, i) => <li key={i}><span>{idea.mode === "video" ? "Сцена" : "Карточка"} {i + 1}</span><p>{step}</p></li>)}</ol>
-            <div className="wb-actions"><button className="wb-secondary" data-testid="edit-idea" disabled={writing} onClick={() => { setEdit(true); setRevise(false); }}>Редактировать</button>
-              <button className="wb-link" data-testid="revise-idea" disabled={writing} aria-expanded={revise} onClick={() => setRevise(!revise)}>Переработать идею</button></div>
+            <div className="wb-actions"><button className="wb-secondary" data-testid="edit-idea" disabled={writing} onClick={() => { setEdit(idea.revision); setRevise(null); }}>Редактировать</button>
+              <button className="wb-link" data-testid="revise-idea" disabled={writing} aria-expanded={revise !== null} onClick={() => setRevise(revise ? null : idea.revision)}>Переработать идею</button></div>
           </>}
           {revise && <form className="wb-form wb-inset" onSubmit={(e) => {
-            e.preventDefault(); if (remark.trim()) void commands.send({ kind: "revise", ideaId: id, note: remark.trim() });
+            e.preventDefault(); if (remark.trim()) void commands.send({ kind: "revise", ideaId: id, expectedRevision: revise, note: remark.trim() });
           }}>
+            {revise !== idea.revision && <p className="wb-help">Замечание относится к редакции {revise}. Сверьте новый текст и заново откройте форму. Замечание останется в поле.</p>}
             <label className="wb-field">Что изменить в идее?<textarea rows={2} data-testid="revision-note" required value={remark}
               disabled={commands.locked("revise", id)} onChange={(e) => setRemark(e.target.value)} /></label>
             <div><button className="wb-secondary" data-testid="submit-revision" disabled={writing || !remark.trim() || commands.locked("revise", id)}>Отправить на переработку</button></div>
@@ -102,7 +114,7 @@ export function IdeaPage({ id }: { id: string }) {
            {idea.direction && <p className="wb-help">При заказе серии Pi подберёт визуальное решение для каждого исполнения этого сценария.</p>}
           <label className="wb-field">Что учесть при создании?<textarea data-testid="batch-note" rows={2} placeholder="Необязательно"
             disabled={commands.locked("batch", id)} value={note} onChange={(e) => setNote(e.target.value)} /></label>
-          <div><button className="wb-primary" data-testid="generate-batch" disabled={edit || writing || commands.locked("batch", id)}
+          <div><button className="wb-primary" data-testid="generate-batch" disabled={edit !== null || writing || commands.locked("batch", id)}
             onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}>
             Сгенерировать {creativeCount} {creativeCount === 1 ? "креатив" : "креатива"}</button></div>
         </form>

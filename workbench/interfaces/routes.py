@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
@@ -14,11 +15,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from workbench.application.io import offload
 from workbench.application.services import StorageUnavailable, Workbench
 from workbench.domain.model import CODEX_MODELS, DEFAULT_CODEX, Conflict, Invalid, Missing, filename
-from workbench.interfaces.schemas import Brief, Command, Commission, Edit, Metadata, Turn, WithNote
+from workbench.interfaces.schemas import Brief, Command, Commission, Edit, Metadata, Revision, Turn
 
 router = APIRouter(prefix="/api/v1", tags=["Workbench"])
 
@@ -46,6 +48,36 @@ def service(request: Request) -> Workbench:
 
 Service = Annotated[Workbench, Depends(service)]
 Token = Annotated[UUID | None, Header(alias="Idempotency-Key")]
+
+
+class _BriefParser(MultiPartParser):
+    """Track the MIME closing boundary independently of HTTP end-of-stream."""
+
+    complete = False
+
+    def on_end(self) -> None:
+        self.complete = True
+
+
+@asynccontextmanager
+async def _brief_form(request: Request):
+    """Reject partial forms before accepting any files or reserving the command ID."""
+    async def stream():
+        async for chunk in request.stream():
+            yield chunk
+        # Fail inside parse() so Starlette closes even unfinished upload files.
+        if not parser.complete:
+            raise MultiPartException("Форма с вложениями передана не полностью.")
+
+    parser = _BriefParser(request.headers, stream(), max_files=8, max_fields=7, max_part_size=128000)
+    try:
+        form = await parser.parse()
+    except MultiPartException as error:
+        raise HTTPException(400, error.message) from error
+    try:
+        yield form
+    finally:
+        await form.close()
 
 
 def collect(folder: Path, key: UUID, uploads: list[UploadFile]) -> list:
@@ -83,7 +115,7 @@ async def new_generation(request: Request, app: Service):
             body = Brief.model_validate(await request.json())
             await app.create(str(body.id), body.mode, body.text, [], body.idea_count, body.plan_styles, body.selection())
         elif mime == "multipart/form-data":
-            async with request.form(max_files=8, max_fields=7, max_part_size=128000) as form:
+            async with _brief_form(request) as form:
                 fields = {k: v for k, v in form.items() if k != "files"}
                 if "idea_count" in fields:
                     value = fields["idea_count"]
@@ -126,7 +158,8 @@ async def idea(key: UUID, app: Service):
 @router.patch("/ideas/{key}")
 async def edit_idea(key: UUID, body: Edit, app: Service, token: Token = None):
     """Save a manual revision under the original identity."""
-    await app.edit_idea(str(key), body.model_dump(), str(token) if token else None)
+    await app.edit_idea(str(key), body.model_dump(exclude={"expected_revision"}), str(token) if token else None,
+                        expected_revision=body.expected_revision)
     return {"id": key}
 
 
@@ -138,9 +171,9 @@ async def delete_idea(key: UUID, app: Service, token: Token = None):
 
 
 @router.post("/ideas/{key}/revisions", status_code=202)
-async def revise(key: UUID, body: WithNote, app: Service):
+async def revise(key: UUID, body: Revision, app: Service):
     """Ask the author to revise the current storyboard."""
-    await app.revise(str(body.id), str(key), body.note)
+    await app.revise(str(body.id), str(key), body.note, expected_revision=body.expected_revision)
     return {"id": body.id}
 
 
@@ -181,7 +214,8 @@ async def delete_creative(key: UUID, app: Service, token: Token = None):
 @router.post("/creatives/{key}/messages", status_code=202)
 async def message(key: UUID, body: Turn, app: Service):
     """Persist the turn before responding, even if it cannot yet run."""
-    await app.message(str(body.id), str(key), body.text)
+    await app.message(str(body.id), str(key), body.text,
+                      expected_version_id=str(body.expected_version_id) if body.expected_version_id else None)
     return {"id": body.id}
 
 

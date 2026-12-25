@@ -195,7 +195,10 @@ export default function referenceTool(pi: ExtensionAPI) {
             if (!opened || /(^|\.)zoouslugi\.com$/.test(new URL(opened.source).hostname)
                 || !ad.offer.trim() || !ad.evidence.trim() || !ad.action.trim())
               return note("В ads нужны открытые ссылки и конкретные offer, evidence, action.");
-            ads.push({...ad, source:opened.source});
+            // The receipt verifier joins ads to compared and marketing by exact URL.
+            const key = sourceKey(opened.source);
+            if (!chosen.has(key)) compared.set(key, opened);
+            ads.push({...ad, source:compared.get(key)!.source});
           }
           const keys = new Set(ads.map(ad => sourceKey(ad.source)));
           if (keys.size !== 3 || ![{source, roles:args.roles}, ...supporting].some(
@@ -231,7 +234,7 @@ export default function referenceTool(pi: ExtensionAPI) {
       const search = action === "search" || action === "web_search" || action === "profile";
       if (group) {
         if (summary.error) return note(`${summary.error} Используй другой источник или ранее полученные данные.`,
-          {status:"failed", error:summary.error, browser:summary.browser});
+          {status:"failed", error:summary.error, browser:summary.browser, cached:summary.cached});
         for (const row of summary.results ?? []) {
           candidates.add(row.url);
           discovered.add(sourceKey(row.url));

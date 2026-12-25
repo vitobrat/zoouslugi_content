@@ -4,15 +4,20 @@ import asyncio
 import json
 import os
 import shutil
+import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pi_runtime
 from pi_runtime.session import PiSession
+from workbench.infrastructure.executor import _idea_evidence
 from workbench.infrastructure.pi_instructions import instructions
 
+PROJECT = Path(pi_runtime.__file__).resolve().parents[1]
 FIRST = "https://www.instagram.com/p/first/"
+ALIAS = "https://instagram.com/reel/first"
 SECOND = "https://www.instagram.com/p/second/"
 ARTICLE = "https://example.org/article"
 CHOICE = {"action": "select", "input": FIRST, "observation": "Вопрос читателям", "comparison": "Больше ответов",
@@ -27,12 +32,14 @@ ROUNDS = [
      {"action": "web_search", "input": "pet stories", "page": 2, "region": "us-en"},
      {"action": "search", "input": "фотографии питомцев"}, INSPECT],
     [{"action": "view", "input": FIRST}, {"action": "view", "input": FIRST, "start": 2},
-     {"action": "view", "input": SECOND}, {**INSPECT, "question": ""}, INSPECT],
+     {"action": "view", "input": SECOND}, {**INSPECT, "question": ""}, INSPECT,
+     {"action": "view", "input": ALIAS}, {"action": "view", "input": "https://www.instagram.com/p/unavailable/"}],
     [CHOICE, {"action": "web_read", "input": ARTICLE}, CHOICE],
     [{**CHOICE, "input": "https://example.org/unopened"},
      {**CHOICE, "supporting": [{**CHOICE["supporting"][0], "source": "https://example.org/unseen"}]},
      {**CHOICE, "roles": ["story"]}, {**CHOICE, "input": SECOND}, {**CHOICE, "ads": CHOICE["ads"][:1] * 3},
-     {**CHOICE, "ads": [{**a, "source": "https://example.org/unseen"} for a in CHOICE["ads"]]}, CHOICE],
+     {**CHOICE, "ads": [{**a, "source": "https://example.org/unseen"} for a in CHOICE["ads"]]},
+     {**CHOICE, "ads": [{**CHOICE["ads"][0], "source": ALIAS}, *CHOICE["ads"][1:]]}],
     [PITCH], [PITCH],
 ]
 EDITORIAL = [
@@ -58,6 +65,8 @@ elif action == "web_search":
     result = {"results": [{"url": "https://example.org/article"}]}
 elif action == "web_read":
     result = {"source": arg, "excerpt": "Example article " * 20}
+elif action == "view" and "unavailable" in arg:
+    result = {"error": "Unavailable", "cached": True}
 elif action == "view":
     data = io.BytesIO()
     Image.new("RGB", (10, 10)).save(data, format="JPEG")
@@ -107,13 +116,13 @@ async def run(root, server, slot):
            "PI_IDEA_REFERENCE_GROUP": str(root.parent / "claims"), "PI_IDEA_REFERENCE_SLOT": str(slot),
            "PI_STUDIO_TRACE_LOG": str(trace),
            "PI_STUDIO_INSTAGRAM_REFERENCES": "1", "PI_STUDIO_IDEAS_ONLY": "1",
-           "PI_STUDIO_PROJECT": "/app", "PI_STUDIO_WORK_DIR": str(root / "work")}
+           "PI_STUDIO_PROJECT": str(PROJECT), "PI_STUDIO_WORK_DIR": str(root / "work")}
     proc = await asyncio.create_subprocess_exec(
         shutil.which("pi"), "--mode", "rpc", "--provider", "fixture", "--model", "offline-fixture", "--offline",
         "--no-session", "--no-mcp", "--no-context-files", "--no-skills", "--no-extensions", "--approve",
-        "--tools", "read,ls,instagram_reference", "-e", "/app/.pi/extensions/local-tools.ts",
-        "-e", "/app/.pi/extensions/instagram-reference.ts", "-e", "/app/.pi/extensions/tracing.ts",
-        "--append-system-prompt", "/app/pi_runtime/idea_system.md",
+        "--tools", "read,ls,instagram_reference", "-e", PROJECT / ".pi/extensions/local-tools.ts",
+        "-e", PROJECT / ".pi/extensions/instagram-reference.ts", "-e", PROJECT / ".pi/extensions/tracing.ts",
+        "--append-system-prompt", PROJECT / "pi_runtime/idea_system.md",
         cwd=root, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     session = PiSession(proc, "offline-fixture", 45, log)
     try:
@@ -136,7 +145,7 @@ async def run(root, server, slot):
         await session._close()
     records = list(map(json.loads, log.read_text().splitlines()))
     assert len(server.requests) == len(server.rounds) + 1
-    skill = Path("/app/workbench/infrastructure/idea_skills/no-ai-slop")
+    skill = PROJECT / "workbench/infrastructure/idea_skills/no-ai-slop"
     for request in server.requests:
         payload = json.dumps(request["messages"], ensure_ascii=False)
         for name in ("SKILL.md", "eval.md", "huy-tieu-ru.md"):
@@ -161,9 +170,10 @@ async def run(root, server, slot):
     assert browser["responses"] == 1 and browser["browser"]["outcome"] == "partial"
     assert any(e.get("audit", {}).get("responses") == 1 for e in map(json.loads, trace.read_text().splitlines()))
     decisions = [e for e in records if e["status"] in {"selected", "failed"} and e["call_id"] not in {"call_4_0", "call_5_0"}]
-    assert [e["status"] for e in decisions[:-1]] == ["failed"] * 10, decisions
+    assert [e["status"] for e in decisions[:-1]] == ["failed"] * 11, decisions
     if decisions[-1]["status"] == "selected":
         choice = decisions[-1]
+        assert _idea_evidence(log, session.session_id, {})[0] == choice
         assert records[-3]["status"] == "compare" and records[-3]["checked"] == 0
         assert records[-1]["status"] == "committed" and records[-1]["concept"]["story"] == "Мой сюжет"
         assert choice["supporting"][0]["source"] == ARTICLE and choice["roles"] == CHOICE["roles"]
@@ -175,6 +185,7 @@ async def run(root, server, slot):
         ]
     else:
         assert "Другой автор" in decisions[-1]["error"]
+    assert any(e.get("error") == "Unavailable" and e.get("cached") for e in decisions)
     return decisions[-1]["status"]
 
 
@@ -183,9 +194,9 @@ async def author(home, slot):
         root = home / str(slot)
         for name in (".pi/agent", "pi_runtime", "work"):
             (root / name).mkdir(parents=True)
-        (root / ".venv").symlink_to("/app/.venv")
-        (root / "content_skills").symlink_to("/app/content_skills")
-        (root / "pi_runtime/concept_board.py").symlink_to("/app/pi_runtime/concept_board.py")
+        (root / ".venv").symlink_to(sys.prefix)
+        (root / "content_skills").symlink_to(PROJECT / "content_skills")
+        (root / "pi_runtime/concept_board.py").symlink_to(PROJECT / "pi_runtime/concept_board.py")
         (root / "pi_runtime/instagram_reference.py").write_text(PAGES)
         (root / "pi_runtime/reference_browser.py").write_text("""
 import json, sys

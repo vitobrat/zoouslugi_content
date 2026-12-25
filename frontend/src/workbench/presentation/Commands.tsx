@@ -30,7 +30,12 @@ export function useCommands(owner: string, after?: (receipt: Receipt) => void, r
   onAccepted.current = after;
   const onRejected = useRef(restoreDraft);
   onRejected.current = restoreDraft;
-  useEffect(() => { if (rejected) onRejected.current?.(rejected); }, [rejected]);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!rejected) return;
+    onRejected.current?.(rejected);
+    alert.current?.scrollIntoView({ block: "center" });
+  }, [rejected]);
   const seen = useRef(new Set<string>());
   const entries = Object.values(pending).filter((entry) => belongsTo(entry.receipt, owner));
   useEffect(() => { void useWorkbench.getState().initialize(); }, []);
@@ -49,9 +54,10 @@ export function useCommands(owner: string, after?: (receipt: Receipt) => void, r
     locked: (kind: Mutation["kind"], target: string) => !initialized || Boolean(pending[`${kind}:${target}`] || busy[`${kind}:${target}`]),
     send: (command: Mutation) => useWorkbench.getState().send(owner, command).then(accepted),
     feedback: <>
-      {(journalError || notice) && <p className="wb-alert" role="alert">{journalError || notice}</p>}
+      {(journalError || notice) && <p ref={alert} className="wb-alert" role="alert">{journalError || notice}</p>}
       {entries.filter((entry) => !entry.sending).map(({ receipt }) => <div key={receipt.id} className="wb-alert" data-testid="pending-command">
-        <strong>{commandNames[receipt.command.kind]}: нет подтверждения.</strong>
+        <strong>{commandNames[receipt.command.kind]}
+          {receipt.command.kind === "batch" && ` (исполнений: ${receipt.command.creativeCount ?? 4})`}: нет подтверждения.</strong>
         {summary(receipt.command) && <details><summary>Что было отправлено</summary><p className="preserve-lines">{summary(receipt.command)}</p>
           {receipt.command.kind === "generate" && receipt.command.files.length > 0 && <p>Исходники: {receipt.command.files.map((file) => file.name).join(", ")}.</p>}
         </details>}

@@ -42,7 +42,7 @@ class Worker:
     def __init__(self, store: Path, executor: Executor):
         self.store = Path(store)
         self.executor = executor
-        self.queue = JobQueue(SQLite(self.store))
+        self.queue = JobQueue(SQLite(self.store, worker=True))
 
     async def _execute(self, job: Job) -> None:
         try:

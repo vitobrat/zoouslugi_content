@@ -55,6 +55,16 @@ for (const policy of ["local","ephemeral","existing","copy-error"]) {
       await assert.rejects(readFile(join(dir,"turns")),{code:"ENOENT"});
     } else if (policy === "copy-error") {
       await assert.rejects(run,{code:"EEXIST"});
+      // Rebuild the retry workspace from the private draft, without another Codex turn.
+      const saved = JSON.parse(await readFile(join(dir,"images.jsonl"),"utf8"));
+      await rm(output);
+      await mkdir(output);
+      await copyFile(join(dir,"generated",saved.name),join(output,saved.name));
+      const retry = await generateCodexImage(request);
+      assert.equal(retry.audit.status,"reused");
+      assert.equal(retry.thread,config.thread);
+      assert.deepEqual(await readFile(retry.path),png);
+      assert.equal(await readFile(join(dir,"turns"),"utf8"),"ok\n");
     } else {
       const saved = await run;
       assert.equal(saved.thread,config.thread);

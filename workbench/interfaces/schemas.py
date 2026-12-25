@@ -38,6 +38,12 @@ class WithNote(Command):
     note: str = Field(default="", max_length=32000)
 
 
+class Revision(WithNote):
+    """Apply the note to the draft the user reviewed."""
+
+    expected_revision: int | None = Field(default=None, ge=1, strict=True)
+
+
 class Commission(WithNote):
     """Freeze the idea revision reviewed by the user."""
 
@@ -49,12 +55,14 @@ class Turn(Command):
     """One user message, including a message buffered during generation."""
 
     text: str = Field(min_length=1, max_length=32000)
+    expected_version_id: UUID | None = None
 
 
 class Edit(BaseModel):
     """The complete current editorial draft."""
 
     model_config = ConfigDict(extra="forbid")
+    expected_revision: int | None = Field(default=None, ge=1, strict=True)
     title: str
     description: str
     steps: list[str]

@@ -260,6 +260,10 @@ class PiExecutor:
                 continue
             if (owned and isinstance(receipt, dict) and receipt.get("id") == job
                     and receipt.get("attempt") == attempt and receipt.get("workspace") == stage.name):
+                # A crash bypasses the cancellation handler after the answer was sealed.
+                if (receipt.get("phase") == "export" and "outcome" not in receipt
+                        and receipt.get("turns_confirmed") and receipt.get("turns_started") == receipt["turns_confirmed"]):
+                    receipt["export_only"] = True
                 drafts.save(self.root, stage, receipt)
                 shutil.rmtree(stage)
 
@@ -312,6 +316,8 @@ class PiExecutor:
         trace_log = tracing.begin(self.root, receipt, job)
         if not text_only:
             receipt["draft_binding"] = drafts.binding(job)
+            if job.get("retry_attempt_id") == key and job.get("retry_parent"):
+                receipt["retry_parent"] = job["retry_parent"]
         _record(record_path, receipt)
         try:
             async with self._workspace(receipt) as stage:
@@ -328,14 +334,19 @@ class PiExecutor:
                     if "recovered_image" in restored:
                         context["recovered_image"] = restored["recovered_image"]
                         receipt["recovered_image"] = restored["recovered_image"]
-                    receipt["restored_from"] = job["retry_parent"]
+                    receipt["restored_from"] = restored["job"]
                     if (restored["export_only"] and restored["session"] and "source.zip" in restored["files"]
                             and "confirmed.json" in restored["files"]):
                         receipt.update(phase="export", session_id=restored["session"], export_only=True)
                         _record(record_path, receipt)
                         confirmed = json.loads((stage / "confirmed.json").read_bytes())
-                        prepared = await _offload(self._stage, job, work, stage, stage / "base-media",
-                                                  confirmed, sources, previous, context["attachments"])
+                        try:
+                            prepared = await _offload(self._stage, job, work, stage, stage / "base-media",
+                                                      confirmed, sources, previous, context["attachments"])
+                        except _AuthorRejection:
+                            # Only a subsequent explicit retry may ask Pi to fix the source.
+                            receipt["export_only"] = False
+                            raise
                         return await self._deliver(key, attempt, receipt, record_path, prepared)
                 if not text_only and mode == "carousel":
                     starter(work / "starter", len(job["idea"]["steps"]))

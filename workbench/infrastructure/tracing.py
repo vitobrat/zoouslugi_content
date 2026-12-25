@@ -44,8 +44,13 @@ def finish(path: Path | None, receipt: dict) -> None:
         if receipt.get("provider_error"):
             end["provider_error"] = receipt["provider_error"]
         end.update(event="finish", time=int(receipt["finished"] * 1000))
-        with path.open("a") as out:
-            out.write(json.dumps(end) + "\n")
+        with path.open("a+b") as out:
+            # A stopped Pi writer may have left a fragment, even mid-UTF-8.
+            if out.tell():
+                out.seek(-1, os.SEEK_END)
+                if out.read(1) != b"\n":
+                    out.write(b"\n")
+            out.write((json.dumps(end) + "\n").encode())
         path.with_suffix(".pending").touch(mode=0o600)
     except Exception:
         LOG.warning("Could not finish trace %s", path.name)
@@ -71,16 +76,34 @@ def spans(path: Path):
     """Map one attempt to an OpenInference agent, LLM requests and tool calls."""
     from opentelemetry.proto.trace.v1.trace_pb2 import Span, Status
 
-    with path.open() as stream:
+    with path.open("rb") as stream:
         header = json.loads(next(stream))
         pending = {}
         exchanges = []
         requests = 0
         prompt = answer = end = None
         incomplete = False
+        torn = False
+
+        def check_media(item):
+            nonlocal incomplete
+            if item.get("saved") is False and "sha256" in item and "size" in item:
+                incomplete = True
+            return item
+
         for line in stream:
-            event = json.loads(line)
+            try:
+                event = json.loads(line, object_hook=check_media) if b"\"saved\"" in line else json.loads(line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # Never pair requests and responses across a corrupt record.
+                torn = incomplete = True
+                continue
             kind = event["event"]
+            if torn and kind not in {"capture_error", "finish"}:
+                raise ValueError("Corrupt trace before end of attempt")
+            if kind in {"prompt", "request"}:
+                # A failed repair must not expose the rejected draft as final.
+                answer = None
             if kind == "prompt" and prompt is None:
                 prompt = event["prompt"]
             elif kind in {"truncated", "capture_error"}:

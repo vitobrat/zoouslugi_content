@@ -10,8 +10,12 @@ export function ExpandableTitle({ children }: { children: string }) {
   const [expanded, setExpanded] = useState(false);
 
   useLayoutEffect(() => {
-    const node = text.current!;
     if (heading.current) heading.current.scrollTop = 0;
+    setExpanded(false);
+  }, [children]);
+
+  useLayoutEffect(() => {
+    const node = text.current!;
     // Measure the full text, including after font loading or a size change.
     function measure() {
       const line = parseFloat(getComputedStyle(node).lineHeight);
@@ -19,12 +23,11 @@ export function ExpandableTitle({ children }: { children: string }) {
       setLong(overflow);
       if (!overflow) setExpanded(false);
     }
-    setExpanded(false);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [children]);
+  }, [children, expanded]);
 
   useLayoutEffect(() => {
     const button = toggle.current;
@@ -38,7 +41,8 @@ export function ExpandableTitle({ children }: { children: string }) {
   }, [expanded]);
 
   return <>
-    <h1 id={id} ref={heading} tabIndex={long ? (expanded ? -1 : 0) : undefined}
+    {/* A pending native End scroll must not resume in the collapsed heading. */}
+    <h1 key={expanded ? "full" : "preview"} id={id} ref={heading} tabIndex={long ? (expanded ? -1 : 0) : undefined}
       style={long && !expanded ? { maxHeight: "3lh", overflow: "auto", scrollMarginTop: "12px" } : undefined}>
       <span ref={text} style={{ display: "block" }}>{children}</span>
     </h1>

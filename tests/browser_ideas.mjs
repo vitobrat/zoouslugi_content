@@ -208,6 +208,16 @@ async function exercise(browser, width) {
   console.log("collapsed", width, collapsed);
   assert.ok(collapsed.clipped && collapsed.scroll === 0 && collapsed.top >= 0 && collapsed.bottom <= page.viewport().height);
   await focusIs(toggle);
+  // A compositor update from End can arrive after the initial scroll reset.
+  await page.$eval("h1", async (el) => {
+    const start = performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      if (el.scrollTop !== 0 || el.firstElementChild.getBoundingClientRect().top < el.getBoundingClientRect().top) {
+        throw new Error("The first line moved above the collapsed title");
+      }
+    } while (performance.now() - start < 250);
+  });
   await click("retry-idea");
   await page.waitForNetworkIdle({ idleTime: 100 });
   assert.equal(writes.length, 4);

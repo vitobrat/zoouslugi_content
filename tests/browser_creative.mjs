@@ -83,6 +83,7 @@ async function check(width) {
     return json({}, 404);
   });
   const snap = (name) => page.screenshot({ path: path.join(out, `${name}-${width}.png`) });
+  const titleToggle = ".wb-head h1 + button[aria-controls]";
   const sameRow = () => page.evaluate(() => {
     const title = document.querySelector(".wb-gallery h2").getBoundingClientRect();
     const link = document.querySelector(".wb-gallery a[download]").getBoundingClientRect();
@@ -104,6 +105,7 @@ async function check(width) {
     }));
     console.log(width, metrics);
     await snap("publication");
+    assert.equal(await page.$(titleToggle), null);
     assert.ok(metrics.width <= width + 1);
     assert.ok(metrics.visualTop < 620, "Preview pushed below the fold");
     assert.ok(await sameRow(), "The download and version should share one row");
@@ -194,12 +196,26 @@ async function check(width) {
     await page.reload();
     await page.waitForSelector(t("retry-creative"));
     await page.waitForSelector(t("slide-image"));
+    await page.waitForSelector(`${titleToggle}[aria-expanded="false"]`);
     await page.evaluate(() => window.scrollTo(0, 0));
     await snap("long");
     const longTop = await page.$eval(t("slide-image"), (el) => el.getBoundingClientRect().top);
     console.log("24 versions, long title, previous attempt failed", width, longTop);
     assert.ok(longTop < page.viewport().height);
     assert.doesNotMatch(await page.content(), /session_id|image_generate/u);
+    await page.focus(titleToggle);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(`${titleToggle}[aria-expanded="true"]`);
+    assert.equal(await page.$eval("h1", (el) => el.textContent), item.title);
+    assert.ok(await page.$eval("h1", (el) => {
+      const box = el.getBoundingClientRect();
+      const text = el.querySelector("span").getBoundingClientRect();
+      return getComputedStyle(el).maxHeight === "none" && text.top >= box.top && text.bottom <= box.bottom;
+    }));
+    if (await page.$("h1:focus")) await page.keyboard.press("Tab");
+    await page.keyboard.press("Space");
+    await page.waitForSelector(`${titleToggle}[aria-expanded="false"]:focus`);
+    assert.equal(await page.$eval("h1", (el) => el.scrollTop), 0);
     if (width === 390) {
       Object.assign(item, { status: "running", title: "Вариант", error: null, current_id: null,
         original_id: null, versions: [], messages: [] });

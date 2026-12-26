@@ -1,7 +1,7 @@
 .publication .wb-head { align-items: center; }
 .publication .wb-head .wb-help { margin-top: 0; }
 .publication .wb-gallery .wb-alert { margin-bottom: 12px; }
-.publication .wb-head h1 { margin-top: 4px; font-size: clamp(1.75rem, 3vw, 2.25rem); max-height: 3lh; overflow: auto; }
+.publication .wb-head h1 { margin-top: 4px; font-size: clamp(1.75rem, 3vw, 2.25rem); }
 .publication .wb-actions { gap: 8px 16px; }
 .publication-versions { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .publication-versions .wb-help:empty { display: none; }

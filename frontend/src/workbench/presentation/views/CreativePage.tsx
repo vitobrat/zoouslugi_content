@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useCommands } from "../Commands";
 import { Crumbs, modeName, numberLabel, ReadNotice, StatusChip } from "../components/Common";
 import { CreativeChat } from "../components/CreativeChat";
+import { ExpandableTitle } from "../components/ExpandableTitle";
 import { ResultGallery } from "../components/ResultGallery";
 import { useSnapshot } from "../hooks";
 import { paths } from "../paths";
@@ -63,7 +64,7 @@ export function CreativePage({ id }: { id: string }) {
         <div>
           <div className="wb-actions"><span className="wb-help">{modeName(item.mode)} {numberLabel(item.slot)}</span>
             <span role="status"><StatusChip value={item.status} /></span></div>
-          <h1>{item.planningCount ? "Подготовка серии" : item.title || `Вариант ${item.slot}`}</h1>
+          <ExpandableTitle>{item.planningCount ? "Подготовка серии" : item.title || `Вариант ${item.slot}`}</ExpandableTitle>
         </div>
         <section className="wb-actions" aria-label="Действия с креативом">
           <button className="wb-link" data-testid="favorite" aria-pressed={item.favorite}

@@ -48,6 +48,18 @@ async function check(width) {
   const loading = new Promise((resolve) => { release = resolve; });
   const conflict = Promise.withResolvers();
   let unavailable = width === 320;
+  // Hold the real journal's open notification until the result is interactive.
+  const gate = width === 390 && await page.evaluateOnNewDocument(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (...args) => {
+      const request = open(...args);
+      if (args[0] === "pi-workbench-commands") request.addEventListener("success", (event) => {
+        event.stopImmediatePropagation();
+        window.resumeJournal = () => request.dispatchEvent(new Event("success"));
+      }, { once: true });
+      return request;
+    };
+  });
   page.on("request", async (req) => {
     const url = new URL(req.url());
     if (url.origin !== origin) return req.abort();
@@ -145,8 +157,18 @@ async function check(width) {
     await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("Denied"); }; });
     await page.click(t("copy-caption"));
     assert.equal(await page.evaluate(() => getSelection().toString()), item.versions[0].description);
+    if (gate) {
+      await page.removeScriptToEvaluateOnNewDocument(gate.identifier);
+      await page.waitForFunction(() => typeof window.resumeJournal === "function");
+      assert.ok(await page.$(`${t("rename-creative")}:disabled`));
+      await page.click(t("rename-creative"));
+      assert.equal(await page.$(t("creative-title-input")), null);
+      await page.evaluate(() => window.resumeJournal());
+    }
+    await page.waitForSelector(`${t("rename-creative")}:enabled`);
     await page.click(t("rename-creative"));
-    await page.waitForSelector(`${t("creative-title-input")}:focus`);
+    await page.waitForSelector(`${t("creative-title-input")}:enabled:focus`);
+    if (gate) await snap("rename-ready");
     await page.keyboard.press("Escape");
     await page.waitForSelector(`${t("rename-creative")}:focus`);
     await page.focus(t("chat-input"));

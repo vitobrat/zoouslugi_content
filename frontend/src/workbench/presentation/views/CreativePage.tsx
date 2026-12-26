@@ -70,7 +70,7 @@ export function CreativePage({ id }: { id: string }) {
           <button className="wb-link" data-testid="favorite" aria-pressed={item.favorite}
             disabled={commands.locked("favorite", id)} onClick={() => void commands.send({ kind: "favorite", creativeId: id, favorite: !item.favorite })}>
             {item.favorite ? "★ Отмечен" : "☆ Отметить"}</button>
-          {!item.planningCount && <button ref={renameButton} className="wb-link" data-testid="rename-creative" aria-expanded={rename}
+          {!item.planningCount && <button ref={renameButton} className="wb-link" data-testid="rename-creative" aria-expanded={rename} disabled={renamingLocked}
             onClick={() => { setTitle(item.title); setRename(!rename); }}>Переименовать</button>}
           <button className="wb-link" onClick={() => chat.current?.focus()}>Чат</button>
         </section>

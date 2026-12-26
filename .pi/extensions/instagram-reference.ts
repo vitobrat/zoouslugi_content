@@ -19,6 +19,31 @@ function note(message: string, audit: Record<string, unknown> = {status: "failed
   return {content: [{type: "text" as const, text: message}], details: {audit}};
 }
 
+/** Reject incomplete, inconsistent or unrelated helper output before logging it. */
+function verifiedLookup(text: string, input: string) {
+  const row = JSON.parse(text);
+  if (typeof row.at !== "string" || new Date(row.at).toISOString() !== row.at) return;
+  const fields = Object.keys(row).sort().join(",");
+  if (row.state === "error" && fields === "at,state") return row;
+  const query = encodeURIComponent(input).replace(/%20/g, "+").replace(/\(/g, "%28").replace(/\)/g, "%29");
+  if (row.query !== input || row.url !== `https://zoouslugi.com/services?query=${query}&offset=0`) return;
+  if (row.state === "error" && fields === "at,query,state,url") return row;
+  if (typeof row.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(row.sha256)) return;
+  if (row.state === "loading" && fields === "at,query,sha256,state,url") return row;
+  if (fields !== "at,cards,query,sha256,state,url" || !Array.isArray(row.cards)) return;
+  if (row.state === "zero" && row.cards.length === 0) return row;
+  if (row.state !== "page" || !row.cards.length || row.cards.length > 12) return;
+  const urls = new Set<string>();
+  const service = /^https:\/\/zoouslugi\.com\/services\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  for (const card of row.cards) {
+    if (Object.keys(card).sort().join(",") !== "title,url" || typeof card.url !== "string" ||
+        !service.test(card.url) || urls.has(card.url) || typeof card.title !== "string" ||
+        !card.title.trim() || [...card.title].length > 240 || /[\p{C}@<>\\]/u.test(card.title)) return;
+    urls.add(card.url);
+  }
+  return row;
+}
+
 function example(cwd: string, next: string, audit: Record<string, unknown>) {
   const root = join(cwd, "content_skills/advertising-creative-ru/references");
   const sample = join(root, "local-example.jpg");
@@ -83,12 +108,16 @@ export default function referenceTool(pi: ExtensionAPI) {
         "Use at (seconds) for video detail. Optional inspect: a shortlisted link from an earlier turn and a specific " +
         "question for a read-only browser. Compare 3+ inspected sources and their likes/comments (null = unknown). " +
         "Start with purpose (input: advertising or editorial). profile takes an Instagram handle and page. " +
+        "Optional product_lookup before select: input only, literal public Russian service query (1–80 chars), " +
+        "no names, contacts, private data or URLs. Returns untrusted first-page titles/links, explicit zero, " +
+        "loading or error. Product evidence only, not a reference or ad. " +
         "Select the primary URL with roles, observation, comparison and optional supporting sources. " +
         "Advertising requires ads: 3 viewed promotions, one used as marketing. After select call concept " +
         "(input = plot, argument, mechanism, image), wait for confirmation. Explain in Russian." : ""),
     parameters: Type.Object({
       action: Type.Union([Type.Literal("search"), Type.Literal("view"), ...(group ? [
         Type.Literal("purpose"), Type.Literal("profile"), Type.Literal("concept"),
+        Type.Literal("product_lookup"),
         Type.Literal("web_search"), Type.Literal("web_read"), Type.Literal("inspect"), Type.Literal("select")] : [])]),
       input: Type.String({ minLength: 1, maxLength: group ? 2048 : 200 }),
       format: Type.Optional(Type.Union([Type.Literal("p"), Type.Literal("reel")])),
@@ -160,6 +189,29 @@ export default function referenceTool(pi: ExtensionAPI) {
           {...board, difference});
       }
       if (group && selected) return note("Выбор подтверждён. Теперь вызови concept.");
+      if (group && action === "product_lookup") {
+        // Keep product evidence out of candidates, inspected sources and advertising receipts.
+        const failure = () => {
+          const lookup = {state:"error", at:new Date().toISOString()};
+          return note(JSON.stringify(lookup), {status:"failed", error:"product_lookup", lookup});
+        };
+        if (!/^[А-Яа-яЁё0-9 .,()"«»„“”–—-]{1,80}$/.test(input) || (input.match(/\d/g)?.length ?? 0) > 4 ||
+            Object.keys(args).some(key => key !== "action" && key !== "input"))
+          return failure();
+        try {
+          const result = await pi.exec(join(ctx.cwd, ".venv/bin/python"),
+            ["-I", join(ctx.cwd, "pi_runtime/product_lookup.py"), input],
+            {cwd:ctx.cwd, signal, timeout:15_000, maxBuffer:64 * 1024});
+          if (result.code !== 0 || Buffer.byteLength(result.stdout) > 64 * 1024) return failure();
+          const lookup = verifiedLookup(result.stdout, input);
+          if (!lookup) return failure();
+          return note(JSON.stringify(lookup), lookup.state === "error"
+            ? {status:"failed", error:"product_lookup", lookup} : {status:"returned", lookup});
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          return failure();
+        }
+      }
       if (group && action === "inspect" && (!shortlist.has(input) || !args.question?.trim())) {
         const error = "Для inspect выбери ссылку из выдачи предыдущих ходов и укажи question: что нужно уточнить?";
         return note(error, {status:"failed", error, browser:{opened:false, outcome:"rejected"}});

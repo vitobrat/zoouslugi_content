@@ -105,6 +105,8 @@ async function exercise(browser, width) {
   await visible(".wb-steps");
   await clean();
   const first = await shot("script");
+  const toggle = "h1 + button[aria-expanded]";
+  assert.equal(await page.$(toggle), null);
   assert.ok(first.copy >= 24.75 && first.description >= 24.75);
   assert.ok(await page.$eval(".wb-description", (el) =>
     el.getBoundingClientRect().top < document.querySelector(".idea-actions").getBoundingClientRect().top));
@@ -188,6 +190,24 @@ async function exercise(browser, width) {
   await focusIs("h1");
   await page.keyboard.press("End");
   await page.waitForFunction(() => document.querySelector("h1").scrollTop > 0);
+  await page.keyboard.press("Tab");
+  await focusIs(toggle);
+  await page.keyboard.press("Enter");
+  await visible(`${toggle}[aria-expanded="true"]`);
+  assert.ok(await page.$eval("h1", (el, box) => el.clientHeight > box && getComputedStyle(el).maxHeight === "none" &&
+    el.scrollTop === 0 && el.nextElementSibling.getAttribute("aria-controls") === el.id &&
+    el.getBoundingClientRect().top < innerHeight, heading.box));
+  if (await page.$("h1:focus")) await page.keyboard.press("Tab");
+  await focusIs(toggle);
+  await page.keyboard.press("Space");
+  await visible(`${toggle}[aria-expanded="false"]`);
+  const collapsed = await page.$eval("h1", (el) => ({
+    clipped: el.clientHeight < el.scrollHeight, scroll: el.scrollTop,
+    top: el.getBoundingClientRect().top, bottom: el.nextElementSibling.getBoundingClientRect().bottom,
+  }));
+  console.log("collapsed", width, collapsed);
+  assert.ok(collapsed.clipped && collapsed.scroll === 0 && collapsed.top >= 0 && collapsed.bottom <= page.viewport().height);
+  await focusIs(toggle);
   await click("retry-idea");
   await page.waitForNetworkIdle({ idleTime: 100 });
   assert.equal(writes.length, 4);
@@ -206,6 +226,19 @@ async function exercise(browser, width) {
     const zoom = await shot("larger");
     assert.ok(zoom.copy > mid.copy && zoom.description > mid.description);
     await page.select(".ui-size select", previous);
+  }
+  if (width === 390) {
+    await page.$eval("h1", (el) => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await page.$eval("h1", (el) => el.scrollTop > 0));
+    idea = { ...idea, title: "Как собрать друзей на прогулку и договориться о встрече в парке в выходной день?" };
+    // Let the background poll replace a scrolled title without remounting the page.
+    await page.waitForFunction((title) => document.querySelector("h1").textContent === title, { timeout: 10000 }, idea.title);
+    assert.equal(await page.$eval("h1", (el) => el.scrollTop), 0);
+    await visible(toggle);
+    await page.setViewport({ width: 1440, height: 940 });
+    await page.waitForSelector(toggle, { hidden: true });
+    await page.setViewport({ width, height: 844 });
+    await visible(toggle);
   }
   generation.ideas = [];
   await page.goto(`${origin}/#/generations/g`);

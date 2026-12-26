@@ -38,8 +38,6 @@
   font-size: clamp(1.52 * var(--idea-size), 3.5vw, 2.1 * var(--idea-size));
   line-height: 1.18;
   margin-top: 4px;
-  max-height: 3lh;
-  overflow: auto;
 }
 
 .idea-page .wb-head .wb-help { margin-top: 0; }

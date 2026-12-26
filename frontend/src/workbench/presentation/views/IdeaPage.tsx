@@ -7,6 +7,7 @@ import { Crumbs, modeName, numberLabel, ReadNotice, StatusChip } from "../compon
 import { IdeaEditor } from "../components/IdeaEditor";
 import { CreativeTile } from "../components/CreativeTile";
 import { CountSelector } from "../components/CountSelector";
+import { ExpandableTitle } from "../components/ExpandableTitle";
 import { useSnapshot } from "../hooks";
 import { paths } from "../paths";
 import { publicError } from "../publicError";
@@ -126,7 +127,7 @@ export function IdeaPage({ id }: { id: string }) {
       <div className="wb-head"><div>
         <div className="wb-actions"><span className="wb-help">{modeName(idea.mode)} · Идея {numberLabel(idea.slot)}</span>
           <span role="status"><StatusChip value={idea.status} /></span></div>
-        <h1>{ideaHeading(idea)}</h1></div></div>
+        <ExpandableTitle>{ideaHeading(idea)}</ExpandableTitle></div></div>
       {idea.status === "failed" && <div className="wb-actions">
         <p className="wb-alert" role="alert">{idea.error ? publicError(idea.error) : "Не удалось подготовить идею."}</p>
         <button className="wb-secondary" data-testid="retry-idea" disabled={commands.locked("retryIdea", id) || edit !== null}

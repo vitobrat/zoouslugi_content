@@ -1,31 +1,97 @@
-import { useState } from "react";
-import type { Mode, Version } from "../../domain/workbench";
+import { type ReactNode, useRef, useState } from "react";
+import type { Mode, Version, VersionFile } from "../../domain/workbench";
 import { Download, numberLabel } from "./Common";
 
-/** Displays files from exactly one version and preserves playback between polls. */
-export function ResultGallery({ version, mode }: { version: Version; mode: Mode }) {
+function Caption({ text, mode }: { text: string; mode: Mode }) {
+  const [notice, setNotice] = useState("");
+  const caption = useRef<HTMLParagraphElement>(null);
+  async function copy() {
+    setNotice("");
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("Скопировано");
+    } catch {
+      if (!caption.current) return;
+      window.getSelection()?.selectAllChildren(caption.current);
+      setNotice("Не удалось скопировать. Скопируйте выделенный текст вручную.");
+    }
+  }
+  return <div className="wb-caption">
+    <div className="wb-actions">
+      <h3>{mode === "video" ? "Описание видео" : "Подпись к карусели"}</h3>
+      <button className="wb-link" onClick={copy} data-testid="copy-caption">Скопировать</button>
+    </div>
+    <div role="status" className="wb-help">{notice}</div>
+    <p ref={caption} data-testid="version-description" className="preserve-lines">{text}</p>
+  </div>;
+}
+
+function Slides({ images }: { images: VersionFile[] }) {
   const [index, setIndex] = useState(0);
-  const images = version.images();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const strip = useRef<HTMLDivElement>(null);
   const image = images[index];
+  const last = images.length - 1;
+  function show(next: number, focus = false) {
+    if (next < 0 || next > last || next === index) return;
+    setIndex(next);
+    setFailed(false);
+    const thumb = strip.current?.children[next] as HTMLButtonElement | undefined;
+    if (focus) thumb?.focus();
+    else if (strip.current && thumb) strip.current.scrollLeft = thumb.offsetLeft - strip.current.clientWidth / 2 + thumb.offsetWidth / 2;
+  }
+  return <div className="wb-slides" role="group" aria-label="Карточки публикации" aria-roledescription="карусель"
+    onKeyDown={(e) => {
+      if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      const next = new Map([["ArrowLeft", index - 1], ["ArrowRight", index + 1], ["Home", 0], ["End", last]]).get(e.key);
+      if (next === undefined) return;
+      e.preventDefault();
+      show(next, strip.current?.contains(e.target as Node));
+    }}>
+    <div className="wb-stage">
+      {failed ? <div role="alert">Не удалось загрузить карточку.
+        <button className="wb-link" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Загрузить снова</button>
+      </div> : <a href={image.url} target="_blank" rel="noopener noreferrer" aria-label={`Открыть карточку ${index + 1} полностью`}>
+        <img key={`${image.url}:${attempt}`} data-testid="slide-image" src={image.url} onError={() => setFailed(true)}
+          alt={`Карточка ${index + 1} из ${images.length}`} /></a>}
+    </div>
+    <div className="wb-slide-nav">
+      <button aria-disabled={index === 0} onClick={() => show(index - 1)} aria-label="Предыдущая карточка">←</button>
+      <span data-testid="slide-position" role="status">Карточка {index + 1} из {images.length}</span>
+      <button data-testid="next-slide" aria-disabled={index === last} onClick={() => show(index + 1)} aria-label="Следующая карточка">→</button>
+    </div>
+    <div ref={strip} className="wb-strip" role="group" aria-label="Карточки по порядку">{images.map((file, i) =>
+      <button key={file.name} tabIndex={i === index ? 0 : -1} aria-label={`Показать карточку ${i + 1}`} aria-pressed={i === index}
+        data-testid="slide-thumb" onClick={() => show(i)}><img alt="" loading="lazy" src={file.url} /><span>{numberLabel(i + 1)}</span></button>)}</div>
+  </div>;
+}
+
+function Media({ version, mode }: { version: Version; mode: Mode }) {
+  const images = version.images();
   const video = version.video();
+  const [failed, setFailed] = useState(false);
+  const player = useRef<HTMLVideoElement>(null);
+  if (mode === "video" && video) return <div>
+        <video ref={player} className="wb-video" src={video.url} controls playsInline preload="metadata"
+          onError={() => setFailed(true)} data-testid="result-video" aria-label={`Видео, версия ${version.number}`} />
+        {failed && <div role="alert">Не удалось открыть видео.
+          <button className="wb-link" onClick={() => { setFailed(false); player.current?.load(); }}>Загрузить снова</button></div>}
+      </div>;
+  return mode === "carousel" && images.length > 0 ? <Slides images={images} /> : <p role="status">Предпросмотр недоступен</p>;
+}
+
+/** Reset media and clipboard state on selection without remounting the focused version control. */
+export function ResultGallery({ version, mode, children }: { version: Version; mode: Mode; children: ReactNode }) {
   return <section className="wb-panel wb-gallery" data-testid="result-gallery" data-version-id={version.id}>
-    <div className="wb-section-head"><h2>Результат <span>· версия {version.number}</span></h2>
+    <div className="wb-section-head"><h2>Версия {version.number}</h2>
       <Download file={version.download(mode)} mode={mode} /></div>
     <div className="wb-result-body">
-      {mode === "video" && video && <video className="wb-video" src={video.url} controls playsInline preload="metadata"
-        data-testid="result-video" aria-label={`Видео, версия ${version.number}`} />}
-      {mode === "carousel" && image && <div className="wb-slides">
-        <div className="wb-stage"><a href={image.url} target="_blank" rel="noopener noreferrer" aria-label={`Открыть карточку ${index + 1} полностью`}>
-          <img data-testid="slide-image" src={image.url} alt={`Карточка ${index + 1} из ${images.length}`} /></a></div>
-        <div className="wb-slide-nav"><button disabled={index === 0} onClick={() => setIndex(index - 1)} aria-label="Предыдущая карточка">←</button>
-          <span data-testid="slide-position" aria-live="polite">Карточка {index + 1} из {images.length}</span>
-          <button data-testid="next-slide" disabled={index + 1 >= images.length} onClick={() => setIndex(index + 1)} aria-label="Следующая карточка">→</button></div>
-        <div className="wb-strip" aria-label="Карточки по порядку">{images.map((file, i) => <button key={file.name}
-          type="button" aria-label={`Показать карточку ${i + 1}`} aria-pressed={i === index} data-testid="slide-thumb"
-          onClick={() => setIndex(i)}><img alt="" loading="lazy" src={file.url} /><span>{numberLabel(i + 1)}</span></button>)}</div>
-      </div>}
-      <div className="wb-caption"><h3>{mode === "video" ? "Описание видео" : "Подпись к карусели"}</h3>
-        <p data-testid="version-description" className="preserve-lines">{version.description}</p></div>
+      <Media key={version.id} version={version} mode={mode} />
+      <div>
+        {children}
+        <Caption key={version.id} text={version.description} mode={mode} />
+      </div>
     </div>
   </section>;
 }

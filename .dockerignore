@@ -47,6 +47,7 @@
 !deploy/
 !deploy/cli/
 !deploy/cli/package*.json
+!deploy/cli/pi-ws-only.mjs
 !deploy/minio-entrypoint.sh
 !deploy/storage-init.py
 !deploy/worker-ready.py

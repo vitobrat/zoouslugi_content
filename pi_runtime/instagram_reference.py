@@ -246,27 +246,35 @@ def read_product(url: str, title: str, condition_sha: str = "") -> dict:
     page = _reader_page(url)
     if page.get("url") != url or page.get("finalUrl") not in (url, None):
         raise ValueError("Service URL changed")
-    # Check before read_article drops short lines. Never search the tail for a match.
-    lines = [text.strip() for text in page["text"].splitlines() if text.strip()]
+    # Match the entire visit header, never a later card or a cropped excerpt.
+    lines = list(islice((s.strip() for s in page["text"].splitlines() if s.strip()), 23))
     heading = page["title"].strip()
-    if not title or not (heading == title or heading.startswith((title + " в ", title + " в…", title + " | "))):
+    if not title or "[omitted]" in title or "[omitted]" in heading or not (
+        heading == title or heading.startswith((title + " в ", title + " в…", title + " | "))
+    ):
         raise ValueError("Service title changed")
-    navigation = {"Лента", "Услуги", "Питомцы", "Специалисты", "Организации", "Журнал", "Войти", "Назад"}
-    start = 0
-    while start < min(12, len(lines)) and lines[start] in navigation and lines[start] != title:
-        start += 1
-    if lines[start:start + 1] != [title]:
-        raise ValueError("Missing leading service title")
-    index = start + (2 if lines[start + 1:start + 2] == [title] else 1)
-    provider = lines[index] if index < len(lines) else ""
-    if not re.fullmatch(r"в [А-ЯЁ][А-Яа-яЁё -]{1,60} от [а-яё -]{2,60} «[А-Яа-яЁёA-Za-z0-9 &-]{1,80}»", provider):
-        raise ValueError("Missing service provider")
-    if sum(map(str.isdigit, provider)) > 4 or not re.search(r"«[^»]*[А-Яа-яЁёA-Za-z]", provider):
+    navigation = [
+        "зооуслуги", "Владельцам", "Лента", "Услуги", "Питомцы", "Специалисты",
+        "Организации", "Журнал", "Войти", "Все услуги", "Главная", "Услуги",
+    ]
+    visit = [
+        "Визит", "Дом", "Организация", "Вы приезжаете в организацию",
+        "По адресу организации", "УСЛУГА ДЛЯ ПИТОМЦА",
+    ]
+    if len(lines) < 22 or lines[:12] != navigation or lines[13:21] != [title, *visit, title]:
+        raise ValueError("Missing or inconsistent service header")
+    name, provider = lines[12], lines[21]
+    signature = re.fullmatch(
+        r"в [А-ЯЁ][А-Яа-яЁё -]{1,60} от [а-яё -]{2,60} «([А-Яа-яЁёA-Za-z0-9 &-]{1,80})»", provider
+    )
+    if not signature or signature[1] != name:
+        raise ValueError("Missing or inconsistent service provider")
+    if sum(map(str.isdigit, name)) > 4 or not re.search(r"[А-Яа-яЁёA-Za-z]", name):
         raise ValueError("Invalid provider name")
     product = {"source": url, "title": title, "provider": provider}
-    if condition_sha and index + 1 < len(lines):
+    if condition_sha and len(lines) == 23 and "[omitted]" not in lines[22]:
         # A first sentence must also occur on this exact catalog row.
-        first, stop, rest = lines[index + 1].partition(".")
+        first, stop, rest = lines[22].partition(".")
         if stop and (not rest or rest.startswith(" ")) and len(first) < 240:
             sentence = first + stop
             if hashlib.sha256(sentence.encode()).hexdigest() == condition_sha:

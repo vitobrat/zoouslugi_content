@@ -35,7 +35,7 @@
 .brief-count label:hover input:enabled + span, .brief .format-options label:hover input:enabled + span {
   border-color: var(--green); text-decoration: underline;
 }
-.brief-picker, .brief-submit, .brief-styles {
+.brief-picker, .brief-styles {
   display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; min-height: 44px;
 }
 .brief-picker {
@@ -43,7 +43,7 @@
   justify-content: center; text-align: center; color: var(--green); font-weight: 700;
 }
 .brief-picker:hover, .brief-picker.is-over { background: var(--accent); border-color: var(--green); }
-.brief-picker small, .brief-submit small { color: var(--sub); font-size: var(--text-meta); font-weight: 400; }
+.brief-picker small { color: var(--sub); font-size: var(--text-meta); font-weight: 400; }
 .brief-files .wb-alert { margin-top: 8px; }
 .brief-files .wb-link { flex: none; max-width: 100%; }
 .brief-styles { cursor: pointer; flex-wrap: nowrap; gap: 8px; }
@@ -51,12 +51,11 @@
 .brief .wb-codex { min-width: 0; padding: 0 12px; }
 .brief .wb-codex summary, .wb-alert summary { padding-block: 10px; min-height: 44px; cursor: pointer; }
 .brief .wb-codex fieldset { padding-bottom: 12px; }
-.brief-submit { gap: 8px 16px; }
+.brief-submit { justify-self: start; }
 @media (max-width: 600px) {
   .brief .wb-form { padding: 12px; gap: 8px; }
   .brief .wb-field textarea { height: 7.5rem; }
-  .brief .brief-submit { text-align: center; justify-content: center; }
-  .brief-submit button { width: 100%; }
+  .brief-submit { width: 100%; }
 }
 @media (forced-colors: active) {
   .brief-count input:checked + span, .brief .format-options input:checked + span {

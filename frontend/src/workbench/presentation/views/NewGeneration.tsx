@@ -101,12 +101,9 @@ export function NewGeneration() {
           <p className="wb-help">Для всех идей, исполнений и правок по этому брифу. Браузер запомнит выбор.</p>
         </fieldset>
       </details>}
-      <div className="brief-submit">
-        <button className="wb-primary" data-testid="submit-generation" disabled={!ready}>
-          Предложить {ideaCount} {ideaCount === 1 ? "идею" : ideaCount <= 4 ? "идеи" : "идей"} <span aria-hidden="true">→</span>
-        </button>
-        <small>Сначала идеи, затем вы выберете, какую воплотить</small>
-      </div>
+      <button className="wb-primary brief-submit" data-testid="submit-generation" disabled={!ready}>
+        Предложить {ideaCount} {ideaCount === 1 ? "идею" : ideaCount <= 4 ? "идеи" : "идей"} <span aria-hidden="true">→</span>
+      </button>
     </form>
   </div>;
 }

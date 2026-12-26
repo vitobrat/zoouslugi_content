@@ -49,13 +49,19 @@ export function CreativePage({ id }: { id: string }) {
   const stale = Boolean(draft.versionId && draft.versionId !== item?.currentId);
   const deletingLocked = commands.locked("deleteCreative", id);
   const renamingLocked = commands.locked("rename", id);
+  const failure = item && (item.error || item.status === "failed") && <div className="wb-actions wb-alert" role="alert">
+    <span>{publicError(item.error)}</span>
+    {item.status === "failed" && <button className="wb-secondary" data-testid="retry-creative"
+      disabled={commands.locked("retryCreative", id)} onClick={() => void commands.send({ kind: "retryCreative", creativeId: id })}>
+      Повторить попытку</button>}
+  </div>;
   return <div className="wb publication" data-testid="creative-page">
     <Crumbs parent={item && { to: paths.idea(item.ideaId), label: "К идее" }} current="Креатив" />
     {commands.feedback}<ReadNotice error={error} waiting={!item} retry={refresh} />
     {item && <>
       <div className="wb-head">
         <div>
-          <div className="wb-actions"><span className="wb-help">{modeName(item.mode)} · Вариант {numberLabel(item.slot)}</span>
+          <div className="wb-actions"><span className="wb-help">{modeName(item.mode)} {numberLabel(item.slot)}</span>
             <span role="status"><StatusChip value={item.status} /></span></div>
           <h1>{item.planningCount ? "Подготовка серии" : item.title || `Вариант ${item.slot}`}</h1>
         </div>
@@ -65,7 +71,7 @@ export function CreativePage({ id }: { id: string }) {
             {item.favorite ? "★ Отмечен" : "☆ Отметить"}</button>
           {!item.planningCount && <button ref={renameButton} className="wb-link" data-testid="rename-creative" aria-expanded={rename}
             onClick={() => { setTitle(item.title); setRename(!rename); }}>Переименовать</button>}
-          <button className="wb-secondary" onClick={() => chat.current?.focus()}>К чату</button>
+          <button className="wb-link" onClick={() => chat.current?.focus()}>Чат</button>
         </section>
       </div>
       {rename && !item.planningCount && <form className="wb-panel wb-form" onKeyDown={(e) => { if (e.key === "Escape") closeRename(); }}
@@ -78,11 +84,9 @@ export function CreativePage({ id }: { id: string }) {
         <div className="wb-actions"><button className="wb-primary" data-testid="save-creative-title" disabled={renamingLocked || !title.trim()}>Сохранить</button>
           <button type="button" className="wb-link" onClick={closeRename}>Отмена</button></div>
       </form>}
-      {item.error && <p className="wb-alert" role="alert">{publicError(item.error)}</p>}
-      {item.status === "failed" && <div><button className="wb-secondary" data-testid="retry-creative" disabled={commands.locked("retryCreative", id)}
-        onClick={() => void commands.send({ kind: "retryCreative", creativeId: id })}>Повторить попытку</button></div>}
-      {version ? <ResultGallery version={version} mode={item.mode}>
-        <div className="publication-versions">
+      {version ? <ResultGallery version={version} mode={item.mode} single={item.versions.length === 1}>
+        {failure}
+        {item.versions.length > 1 && <div className="publication-versions">
           <div className="wb-version-list" role="group" aria-label="Выбрать версию для просмотра">
             {item.versions.map((v) => <button key={v.id} className="wb-version" aria-pressed={v.id === version.id}
               data-testid="version-tab" data-id={v.id} data-number={v.number} data-current={v.id === item.currentId}
@@ -97,10 +101,10 @@ export function CreativePage({ id }: { id: string }) {
             {history && `Вы смотрите версию ${version.number}. Чат относится к версии ${current?.number}. `}
             {parent && `Версия ${version.number} создана на основе версии ${parent.number}.`}
           </p>
-        </div>
+        </div>}
       </ResultGallery> : <section role="status" className="wb-panel wb-result-empty">
         <h2>{item.status === "failed" ? "Оригинал не готов" : "Готовим оригинал"}</h2>
-        <p>{item.status === "failed" ? "Повторите попытку, чтобы получить первую версию." : "Результат появится здесь. Уже можно отправить правку в чате."}</p>
+        {failure || <p>Результат появится здесь. Уже можно отправить правку в чате.</p>}
       </section>}
       <CreativeChat creative={item} input={chat} current={current?.number} text={draft.text} locked={commands.locked("message", id)}
         change={(text) => setDraft({ text, versionId: text.trim() ? draft.versionId ?? item.currentId ?? undefined : undefined })}

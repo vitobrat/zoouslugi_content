@@ -73,18 +73,23 @@ function Media({ version, mode }: { version: Version; mode: Mode }) {
   const [failed, setFailed] = useState(false);
   const player = useRef<HTMLVideoElement>(null);
   if (mode === "video" && video) return <div>
-        <video ref={player} className="wb-video" src={video.url} controls playsInline preload="metadata"
-          onError={() => setFailed(true)} data-testid="result-video" aria-label={`Видео, версия ${version.number}`} />
-        {failed && <div role="alert">Не удалось открыть видео.
-          <button className="wb-link" onClick={() => { setFailed(false); player.current?.load(); }}>Загрузить снова</button></div>}
-      </div>;
+    <video ref={player} className="wb-video" src={video.url} controls playsInline preload="metadata"
+      onError={() => setFailed(true)} data-testid="result-video" aria-label={`Видео, версия ${version.number}`} />
+    {failed && <div role="alert">Не удалось открыть видео.
+      <button className="wb-link" onClick={() => { setFailed(false); player.current?.load(); }}>Загрузить снова</button></div>}
+  </div>;
   return mode === "carousel" && images.length > 0 ? <Slides images={images} /> : <p role="status">Предпросмотр недоступен</p>;
 }
 
 /** Reset media and clipboard state on selection without remounting the focused version control. */
-export function ResultGallery({ version, mode, children }: { version: Version; mode: Mode; children: ReactNode }) {
+export function ResultGallery({ version, mode, single, children }: {
+  version: Version; mode: Mode; single: boolean; children: ReactNode;
+}) {
   return <section className="wb-panel wb-gallery" data-testid="result-gallery" data-version-id={version.id}>
-    <div className="wb-section-head"><h2>Версия {version.number}</h2>
+    <div className="wb-section-head">
+      {single ? <h2 data-testid="version-tab" data-id={version.id} data-number={version.number} data-current="true"
+        data-original="true">Версия {version.number}<span className="visually-hidden"> · Оригинал</span></h2>
+        : <h2>Версия {version.number}</h2>}
       <Download file={version.download(mode)} mode={mode} /></div>
     <div className="wb-result-body">
       <Media key={version.id} version={version} mode={mode} />

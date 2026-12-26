@@ -47,6 +47,7 @@ async function check(width) {
   let release;
   const loading = new Promise((resolve) => { release = resolve; });
   const conflict = Promise.withResolvers();
+  let unavailable = width === 320;
   page.on("request", async (req) => {
     const url = new URL(req.url());
     if (url.origin !== origin) return req.abort();
@@ -61,7 +62,8 @@ async function check(width) {
     if (file === `${api}/messages`) {
       const body = JSON.parse(req.postData());
       sends.push(body);
-      if (sends.length === 1) {
+      if (width === 1440 && sends.length === 1) return req.abort();
+      if (body.expected_version_id === "v2") {
         item.current_id = "v1";
         await conflict.promise;
         return json({ detail: error }, 409);
@@ -69,7 +71,10 @@ async function check(width) {
       item.messages.push({ ...body, role: "user", status: "queued" });
       return json({ id: body.id }, 202);
     }
-    if (file.startsWith("/api/v1/versions/")) return req.respond({ contentType: "image/svg+xml", body: graphic });
+    if (file.startsWith("/api/v1/versions/")) {
+      if (unavailable && file.endsWith("/v1/files/1.png")) return req.respond({ status: 503 });
+      return req.respond({ contentType: "image/svg+xml", body: graphic });
+    }
     if (file === "/" || /^\/assets\/[\w.-]+$/u.test(file)) {
       const contentType = file === "/" ? "text/html" : file.endsWith(".js") ? "application/javascript"
         : file.endsWith(".woff2") ? "font/woff2" : file.endsWith(".svg") ? "image/svg+xml" : "text/css";
@@ -78,6 +83,11 @@ async function check(width) {
     return json({}, 404);
   });
   const snap = (name) => page.screenshot({ path: path.join(out, `${name}-${width}.png`) });
+  const sameRow = () => page.evaluate(() => {
+    const title = document.querySelector(".wb-gallery h2").getBoundingClientRect();
+    const link = document.querySelector(".wb-gallery a[download]").getBoundingClientRect();
+    return title.top < link.bottom && title.bottom > link.top;
+  });
   try {
     await page.goto(`${origin}/#/creatives/sample`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector(t("creative-page"));
@@ -96,6 +106,7 @@ async function check(width) {
     await snap("publication");
     assert.ok(metrics.width <= width + 1);
     assert.ok(metrics.visualTop < 620, "Preview pushed below the fold");
+    assert.ok(await sameRow(), "The download and version should share one row");
     for (const prop of ["caption", "chat", "editor"]) assert.ok(parseFloat(metrics[prop]) >= 24.75);
     assert.doesNotMatch(await page.content(), /image_generate|Технический отчёт/u);
     assert.deepEqual(await page.$$eval(`${t("chat-message")} p`, (rows) => rows.map((r) => r.textContent)), [question, "На ней мост."]);
@@ -106,6 +117,13 @@ async function check(width) {
     await page.keyboard.press("ArrowLeft");
     assert.match(await page.$eval(t("slide-image"), (el) => el.src), /v2\/files\/9.png$/u);
     await page.click(`${t("version-tab")}[data-number="1"]`);
+    if (unavailable) {
+      await page.waitForSelector(".wb-stage [role=alert]");
+      await snap("image-error");
+      unavailable = false;
+      await page.locator(".wb-stage button").click();
+      await page.waitForFunction((s) => document.querySelector(s)?.naturalWidth > 0, {}, t("slide-image"));
+    }
     assert.match(await page.$eval(t("slide-image"), (el) => el.src), /v1\/files\/1.png$/u);
     assert.match(await page.$eval(t("download"), (el) => el.href), /v1\/files/u);
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
@@ -120,7 +138,7 @@ async function check(width) {
     await page.keyboard.press("Escape");
     await page.waitForSelector(`${t("rename-creative")}:focus`);
     await page.focus(t("chat-input"));
-    await page.keyboard.insertText(draft);
+    await page.keyboard.sendCharacter(draft);
     await snap("draft");
     await page.keyboard.down("Control");
     await page.keyboard.press("Enter");
@@ -130,6 +148,14 @@ async function check(width) {
       await page.waitForSelector(`${t("version-tab")}[data-current="true"][data-number="1"]`, { timeout: 12000 });
       await page.waitForSelector(`${t("rebase-draft")}:disabled`);
     }
+    if (width === 1440) {
+      // Reopen an unconfirmed journal entry after a different tab changed the branch.
+      await page.waitForSelector(t("pending-command"));
+      item.current_id = "v1";
+      await page.reload();
+      await page.waitForSelector(`${t("version-tab")}[data-current="true"][data-number="1"]`);
+      await page.locator(`${t("pending-command")} button`).click();
+    }
     conflict.resolve();
     await page.waitForSelector(`${t("rebase-draft")}:enabled`);
     await page.evaluate(() => { location.hash = "/"; });
@@ -137,16 +163,20 @@ async function check(width) {
     await page.goBack();
     await page.waitForSelector(`${t("rebase-draft")}:enabled`);
     assert.equal(await page.$eval(t("chat-input"), (el) => el.value), draft);
+    await page.$eval(t("rebase-draft"), (el) => el.scrollIntoView({ block: "center" }));
+    await snap("conflict");
     await page.$eval(t("chat-input"), (el) => el.form.requestSubmit());
-    assert.equal(sends.length, 1);
+    if (width === 1440) assert.deepEqual(sends[0], sends[1]);
+    assert.equal(sends.length, width === 1440 ? 2 : 1);
     assert.equal(await page.$eval(t("send-message"), (el) => el.disabled), true);
     await page.click(t("rebase-draft"));
     await page.waitForSelector(`${t("send-message")}:enabled`);
     assert.equal(await page.$eval(t("chat-input"), (el) => el.value), draft);
     await page.click(t("send-message"));
     await page.waitForSelector(`${t("chat-message")}[data-status="queued"]`);
-    assert.deepEqual(sends.map((s) => [s.expected_version_id, s.text]), [["v2", draft], ["v1", draft]]);
-    assert.notEqual(sends[0].id, sends[1].id);
+    assert.deepEqual(sends.slice(-2).map((s) => [s.expected_version_id, s.text]), [["v2", draft], ["v1", draft]]);
+    assert.notEqual(sends[0].id, sends.at(-1).id);
+    console.log("Rejected draft", width, sends.map((s) => s.expected_version_id), "distinct ids", new Set(sends.map((s) => s.id)).size);
     item.error = "Stack trace /tmp/private/session_id";
     item.status = "failed";
     item.title = "Прогулка".repeat(60);
@@ -156,7 +186,9 @@ async function check(width) {
     await page.waitForSelector(t("slide-image"));
     await page.evaluate(() => window.scrollTo(0, 0));
     await snap("long");
-    assert.ok(await page.$eval(t("slide-image"), (el) => el.getBoundingClientRect().top < innerHeight));
+    const longTop = await page.$eval(t("slide-image"), (el) => el.getBoundingClientRect().top);
+    console.log("24 versions, long title, previous attempt failed", width, longTop);
+    assert.ok(longTop < page.viewport().height);
     assert.doesNotMatch(await page.content(), /session_id|image_generate/u);
     if (width === 390) {
       Object.assign(item, { status: "running", title: "Вариант", error: null, current_id: null,
@@ -164,15 +196,22 @@ async function check(width) {
       await page.reload();
       await page.waitForSelector(t("chat-input"));
       await page.focus(t("chat-input"));
-      await page.keyboard.insertText("До оригинала");
+      await page.keyboard.sendCharacter("До оригинала");
       assert.equal(await page.$(t("result-gallery")), null);
       Object.assign(item, { status: "ready", current_id: "v1", original_id: "v1", versions: [version(1)] });
       await page.waitForSelector(t("slide-image"));
+      assert.equal(await page.$(`button${t("version-tab")}`), null);
+      assert.equal(await page.$eval(t("version-tab"), (el) => el.tagName), "H2");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await snap("original");
+      assert.ok(await sameRow());
+      assert.equal(await page.$(".publication-versions"), null);
       assert.equal(await page.$(t("rebase-draft")), null);
       await page.click(t("send-message"));
       await page.waitForSelector(t("chat-message"));
       assert.equal(sends.at(-1).expected_version_id, "v1");
       assert.equal(sends.at(-1).text, "До оригинала");
+      console.log("Draft before original →", sends.at(-1).expected_version_id);
     }
     assert.deepEqual(errors, []);
     console.log(`PASS creative ${width} ${out}`);

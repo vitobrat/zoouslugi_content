@@ -42,7 +42,7 @@ async function exercise(browser, width) {
   const generation = {
     id: "g", mode: idea.mode, text: "Пригласить друзей на прогулку.", status: "partial", created: 1,
     idea_count: 3, attachments: ["парк.jpg"], codex: { model: secret, thinking: secret },
-    ideas: [idea, { ...idea, slot: 2, id: "two", title: "Маршрут вдоль озера", steps: ["Другой кадр\nТекст: Куда пойдём?"] },
+    ideas: [idea, { ...idea, slot: 2, id: "two", title: "Куда пойдём?", steps: ["Другой кадр\nТекст: КУДА — пойдём!"] },
       { ...idea, slot: 3, id: "three", title: secret, revision: 0, status: "running" }],
   };
   const writes = [];
@@ -99,12 +99,15 @@ async function exercise(browser, width) {
   await clean();
   assert.equal(await page.$$eval("[data-testid=idea-row]", (rows) => rows.length), 3);
   assert.ok((await page.$eval(t("idea-row"), (el) => el.innerText)).includes("Встречаемся"));
+  assert.equal(await page.$eval("[data-slot=\"2\"] .idea-preview", (el) => el.textContent), idea.description);
   await page.focus(t("idea-row"));
   await page.keyboard.press("Enter");
   await visible(".wb-steps");
   await clean();
   const first = await shot("script");
   assert.ok(first.copy >= 24.75 && first.description >= 24.75);
+  assert.ok(await page.$eval(".wb-description", (el) =>
+    el.getBoundingClientRect().top < document.querySelector(".idea-actions").getBoundingClientRect().top));
   assert.equal(await page.$eval(".idea-copy", (el) => el.innerText), caption);
   assert.deepEqual(await page.$$eval(".wb-reference a", (links) => links.map((a) => a.href)), [source.source, "https://example.org/2"]);
   await page.focus(t("edit-idea"));
@@ -117,15 +120,23 @@ async function exercise(browser, width) {
   await page.locator(t("idea-step-input")).fill("В воскресенье\nв десять утра");
   await page.locator(".idea-editor .wb-secondary").click();
   await focusIs("[data-step=\"3\"]");
+  assert.ok(await page.$(`${t("save-idea")}:disabled`));
+  await page.locator("[aria-label=\"Что в кадре · Карточка 4\"]").fill("Тихий парк");
+  assert.ok(await page.$(`${t("save-idea")}:enabled`));
   await page.locator("button[aria-label=\"Убрать карточку 4\"]").click();
   await focusIs("[data-step=\"2\"]");
+  await page.locator(".idea-editor .wb-secondary").click();
+  await page.locator("[aria-label=\"Что в кадре · Карточка 4\"]").fill("Тихий парк");
+  await page.locator(".idea-editor .wb-secondary").click();
+  await page.keyboard.type("Снова вместе!");
   await click("save-idea");
   await visible(".idea-editor .wb-link:disabled");
   assert.ok(await page.$(".idea-editor .wb-actions .wb-link:disabled"));
   saved.resolve();
   await visible(".idea-copy");
   await focusIs(t("edit-idea"));
-  assert.deepEqual(writes[0].steps, [steps[0].replace(caption, "В воскресенье\nв десять утра"), ...steps.slice(1)]);
+  assert.deepEqual(writes[0].steps, [steps[0].replace(caption, "В воскресенье\nв десять утра"),
+    ...steps.slice(1), "Тихий парк", "Снова вместе!"]);
   assert.equal(writes[0].expected_revision, 1);
   await click("revise-idea");
   await focusIs(t("revision-note"));
@@ -138,9 +149,14 @@ async function exercise(browser, width) {
   await focusIs(".idea-script h2");
   assert.equal(writes[1].note, "Сохранить");
   assert.equal(writes[1].expected_revision, 2);
+  if (width < 980) {
+    await page.locator(".idea-jump").click();
+    await focusIs(".wb-order h2");
+  }
   if (await page.$(".wb-order select")) await page.select(".wb-order select", "2");
   else await page.locator(".wb-order label:has(input[data-count=\"2\"]) span").click();
   await page.locator(t("batch-note")).fill("Показать озеро");
+  await shot("order");
   await click("generate-batch");
   await focusIs("[data-testid=batch] h2");
   assert.equal(writes.length, 3);
@@ -161,17 +177,34 @@ async function exercise(browser, width) {
   await page.locator("[role=alert] button").click();
   await visible(t("retry-idea"));
   await shot("failure");
+  const heading = await page.$eval("h1", (el) => ({
+    text: el.textContent, lines: el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
+    height: el.scrollHeight, box: el.clientHeight,
+  }));
+  assert.equal(heading.text, idea.title);
+  assert.ok(heading.lines < 3.1 && heading.height > heading.box);
+  await page.focus(".wb-crumbs a[href=\"#/generations/g\"]");
+  await page.keyboard.press("Tab");
+  await focusIs("h1");
+  await page.keyboard.press("End");
+  await page.waitForFunction(() => document.querySelector("h1").scrollTop > 0);
   await click("retry-idea");
   await page.waitForNetworkIdle({ idleTime: 100 });
   assert.equal(writes.length, 4);
-  if (await page.$(".ui-size select")) {
+  {
     const previous = await page.$eval(".ui-size select", (el) => el.value);
+    let mid = first;
+    if (previous === "normal") {
+      await page.select(".ui-size select", "large");
+      mid = await shot("large");
+      assert.ok(mid.copy > first.copy && mid.description > first.description);
+    }
     await page.select(".ui-size select", "larger");
     await page.reload();
     await visible(".idea-copy");
     assert.equal(await page.$eval(".ui-size select", (el) => el.value), "larger");
     const zoom = await shot("larger");
-    assert.ok(zoom.copy > first.copy && zoom.description > first.description);
+    assert.ok(zoom.copy > mid.copy && zoom.description > mid.description);
     await page.select(".ui-size select", previous);
   }
   generation.ideas = [];

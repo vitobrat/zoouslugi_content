@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Idea } from "../../domain/workbench";
-import { readStep, writeStep } from "../scenario";
+import { draftProblem, readStep, writeStep } from "../scenario";
 
 interface Props {
   idea: Idea;
@@ -25,17 +25,14 @@ export function IdeaEditor({ idea, locked, saving, cancel, save }: Props) {
   }, [steps]);
   const label = idea.mode === "video" ? "Сцена" : "Карточка";
   const limit = idea.mode === "video" ? 100 : 48;
-  const complete = title.trim() && description.trim() && steps.length && steps.every((s) => s.text.trim());
-  const tooLong = [...title].length > 512 ? "Сократите название до 512 символов." :
-    [description, ...steps.map(writeStep)].some((value) => value.length > 32000 && [...value].length > 32000)
-      ? "Сократите описание или пункт сценария до 32 000 символов." : "";
-  const valid = complete && !tooLong;
+  const values = steps.map((step) => writeStep(step).trim());
+  const problem = draftProblem(title.trim(), description.trim(), values);
   function update(key: number, field: "scene" | "text", value: string) {
     setSteps((items) => items.map((item) => item.key === key ? { ...item, [field]: value } : item));
   }
   return <form ref={form} className="wb-form idea-editor" data-testid="idea-editor" onSubmit={(e) => {
     e.preventDefault();
-    if (valid && !locked) save(title.trim(), description.trim(), steps.map((step) => writeStep(step).trim()));
+    if (!problem && !locked) save(title.trim(), description.trim(), values);
   }}>
     <label className="wb-field">Название<input autoFocus value={title} required data-testid="idea-title-input" disabled={locked}
       onChange={(e) => setTitle(e.target.value)} /></label>
@@ -44,7 +41,7 @@ export function IdeaEditor({ idea, locked, saving, cancel, save }: Props) {
     {steps.map((step, i) => <div className="idea-edit-step" key={step.key}>
       <label className="wb-field">{label} {i + 1}{step.separator && " · Текст"}
         <textarea data-step={step.key} data-testid="idea-step-input" rows={2} value={step.text}
-          required disabled={locked} onChange={(e) => update(step.key, "text", e.target.value)} />
+          required={!step.scene.trim()} disabled={locked} onChange={(e) => update(step.key, "text", e.target.value)} />
       </label>
       {step.separator && <label className="wb-field">Что в кадре
         <textarea data-testid="idea-scene-input" rows={2} value={step.scene} disabled={locked}
@@ -60,13 +57,13 @@ export function IdeaEditor({ idea, locked, saving, cancel, save }: Props) {
       onClick={() => {
         const key = next.current++;
         focusStep.current = key;
-        setSteps([...steps, { key, ...readStep("", idea.mode) }]);
+        setSteps([...steps, { key, text: "", scene: "", separator: idea.mode === "carousel" ? "\nТекст: " : "" }]);
       }}>Добавить {idea.mode === "video" ? "сцену" : "карточку"}</button>
       {steps.length >= limit && <p className="wb-help" role="status">Максимум для этого формата — {limit}.</p>}
     </div>
-    {!valid && <p className="wb-help" role="status">{tooLong || "Заполните название, описание и текст каждого пункта."}</p>}
+    {problem && <p className="wb-help" role="status">{problem}</p>}
     <div className="wb-actions"><button className="wb-primary" data-testid="save-idea"
-      disabled={locked || !valid}>Сохранить</button>
+      disabled={locked || Boolean(problem)}>Сохранить</button>
       <button type="button" className="wb-link" disabled={saving} onClick={cancel}>Отмена</button></div>
   </form>;
 }

@@ -37,11 +37,22 @@
 .idea-page .wb-head h1 {
   font-size: clamp(1.52 * var(--idea-size), 3.5vw, 2.1 * var(--idea-size));
   line-height: 1.18;
+  margin-top: 4px;
+  max-height: 3lh;
+  overflow: auto;
+}
+
+.idea-page .wb-head .wb-help { margin-top: 0; }
+.idea-list .wb-row-body strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .idea-page .idea-actions {
   gap: 8px 16px;
-  margin-block: 0 20px;
+  margin-block: 12px 0;
 }
 
 .idea-page .wb-inset { margin-block: 0 20px; }
@@ -104,10 +115,14 @@
 }
 
 @media (max-width: 600px) {
+  .idea-page.wb { gap: 12px; }
   .idea-page .idea-workspace { gap: 16px; }
   .idea-list .wb-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .idea-list .wb-row .wb-index { grid-row: 1; grid-column: 1; }
   .idea-list .wb-row .wb-status { grid-row: 1; grid-column: 2; justify-self: end; }
   .idea-list .wb-row-body { grid-row: 2; grid-column: 1 / -1; }
-  .idea-page .idea-actions { gap: 4px 12px; }
+  .idea-page .idea-script .wb-section-head { margin-bottom: 8px; }
+  .idea-page .idea-actions { gap: 0 12px; margin-top: 8px; }
+  .idea-page .wb-steps { margin-top: 12px; }
+  .idea-page .wb-steps li { padding: 12px 0; gap: 4px; }
 }

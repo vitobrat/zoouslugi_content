@@ -16,7 +16,6 @@ import "../ideas.css";
 function Script({ idea }: { idea: Idea }) {
   const reference = idea.originalReference;
   return <>
-    <p className="wb-description preserve-lines">{idea.description}</p>
     <ol className="wb-steps">
       {idea.steps.map((value, i) => {
         const step = readStep(value, idea.mode);
@@ -124,8 +123,10 @@ export function IdeaPage({ id }: { id: string }) {
     <Crumbs parent={idea && { to: paths.generation(idea.generationId), label: "Идеи по брифу" }} current="Идея" />
     {commands.feedback}<ReadNotice error={error} waiting={!idea} retry={refresh} />
     {idea && <>
-      <div className="wb-head"><div><p className="eyebrow">{modeName(idea.mode)} · Идея {numberLabel(idea.slot)}</p>
-        <h1>{ideaHeading(idea)}</h1></div><StatusChip value={idea.status} /></div>
+      <div className="wb-head"><div>
+        <div className="wb-actions"><span className="wb-help">{modeName(idea.mode)} · Идея {numberLabel(idea.slot)}</span>
+          <span role="status"><StatusChip value={idea.status} /></span></div>
+        <h1>{ideaHeading(idea)}</h1></div></div>
       {idea.status === "failed" && <div className="wb-actions">
         <p className="wb-alert" role="alert">{idea.error ? publicError(idea.error) : "Не удалось подготовить идею."}</p>
         <button className="wb-secondary" data-testid="retry-idea" disabled={commands.locked("retryIdea", id) || edit !== null}
@@ -142,12 +143,13 @@ export function IdeaPage({ id }: { id: string }) {
             locked={writing || saving} saving={saving} cancel={closeEditor}
             save={(title, description, steps) => void commands.send({ kind: "editIdea", ideaId: id, expectedRevision: edit, title, description, steps })} />
           : <>
+            <p className="wb-description preserve-lines">{idea.description}</p>
             <div className="wb-actions idea-actions">
               <button type="button" className="wb-secondary" data-testid="edit-idea" ref={editButton}
-                disabled={writing || revising || saving} onClick={() => { setEdit(idea.revision); setRevise(null); }}>Редактировать</button>
+                disabled={writing || revising || saving} onClick={() => { setEdit(idea.revision); setRevise(null); }}>Править текст</button>
               <button type="button" className="wb-link" data-testid="revise-idea" disabled={writing || revising || saving}
                 aria-expanded={revise !== null} onClick={() => setRevise(revise ? null : idea.revision)}>
-                {revise ? "Закрыть правку" : "Переработать идею"}</button>
+                {revise ? "Закрыть правку" : "Дать замечание"}</button>
               {!revise && !writing && <button type="button" className="wb-link idea-jump" onClick={() => order.current?.focus()}>К созданию</button>}
               {idea.batches.length > 0 && <button type="button" className="wb-link" onClick={() => latest.current?.focus()}>К результатам</button>}
             </div>

@@ -1,24 +1,42 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useWorkbench } from "../../application/workbench.store";
-import type { CreativeRow, IdeaSource, Mode, Mutation } from "../../domain/workbench";
+import type { CreativeRow, Idea, Mode, Mutation } from "../../domain/workbench";
 import { useCommands } from "../Commands";
 import { Crumbs, modeName, numberLabel, ReadNotice, StatusChip } from "../components/Common";
 import { IdeaEditor } from "../components/IdeaEditor";
 import { CreativeTile } from "../components/CreativeTile";
 import { CountSelector } from "../components/CountSelector";
+import { ExpandableTitle } from "../components/ExpandableTitle";
 import { useSnapshot } from "../hooks";
 import { paths } from "../paths";
+import { publicError } from "../publicError";
+import { ideaHeading, readStep } from "../scenario";
+import "../ideas.css";
 
-function Reference({ item }: {item: IdeaSource}) {
-  return <section>
-    {item.roles.length > 0 && <p><strong>{item.roles.join(" · ")}</strong></p>}
-    <a className="wb-link" href={item.source} target="_blank" rel="noopener noreferrer">{item.source}</a>
-    {(item.likes !== null || item.comments !== null) && <p className="wb-help">
-      На момент выбора: лайки — {item.likes?.toLocaleString("ru-RU") ?? "нет данных"},
-      {" "}комментарии — {item.comments?.toLocaleString("ru-RU") ?? "нет данных"}</p>}
-    <p>{item.observation}</p>
-  </section>;
+function Script({ idea }: { idea: Idea }) {
+  const reference = idea.originalReference;
+  return <>
+    <ol className="wb-steps">
+      {idea.steps.map((value, i) => {
+        const step = readStep(value, idea.mode);
+        return <li key={i}>
+          <span>{idea.mode === "video" ? "Сцена" : "Карточка"} {i + 1}</span>
+          <div>
+            <p className={step.separator ? "idea-copy" : undefined}>{step.text}</p>
+            {step.scene && <p className="idea-scene">{step.scene}</p>}
+          </div>
+        </li>;
+      })}
+    </ol>
+    {reference && <nav className="wb-reference" aria-label="Источники идеи">
+      <strong>Источники</strong>
+      {[reference, ...reference.supporting].map((source, i) =>
+        <a key={`${source.source}-${i}`} className="wb-link" href={source.source} target="_blank" rel="noopener noreferrer">
+          {source.roles.join(" · ") || `Пример ${i + 1}`} <span aria-hidden="true">↗</span>
+        </a>)}
+    </nav>}
+  </>;
 }
 
 function TilePreview(props: { row: CreativeRow; mode: Mode; locked: boolean; favorite: () => void }) {
@@ -42,12 +60,24 @@ export function IdeaPage({ id }: { id: string }) {
   const [note, setNote] = useState("");
   const [creativeCount, setCreativeCount] = useState(4);
   const [rejectedEdit, setRejectedEdit] = useState<{ id: string; draft: Extract<Mutation, { kind: "editIdea" }> }>();
+  const editButton = useRef<HTMLButtonElement>(null);
+  const returnToEdit = useRef(false);
+  const scriptHeading = useRef<HTMLHeadingElement>(null);
+  const order = useRef<HTMLHeadingElement>(null);
+  const latest = useRef<HTMLHeadingElement>(null);
+  const [ordered, setOrdered] = useState<string>();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const commands = useCommands(paths.idea(id), (receipt) => {
     switch (receipt.command.kind) {
       case "deleteIdea": void navigate(idea ? paths.generation(idea.generationId) : paths.home, { replace: true }); break;
-      case "editIdea": setEdit(null); setRejectedEdit(undefined); break;
-      case "revise": setRevise(null); setRemark(""); break;
-      case "batch": setNote(""); break;
+      case "editIdea": closeEditor(); break;
+      case "revise":
+        setRevise(null);
+        setRemark("");
+        scriptHeading.current?.focus();
+        break;
+      case "batch": setNote(""); setOrdered(receipt.id); break;
     }
   }, ({ command, id: receiptId }) => {
     if (command.kind === "batch") {
@@ -62,72 +92,119 @@ export function IdeaPage({ id }: { id: string }) {
       setEdit(command.expectedRevision ?? idea?.revision ?? null); setRevise(null);
     }
   });
-  const hasDraft = Boolean(idea?.revision);
-  const reference = idea?.originalReference;
-  const hasBatches = Boolean(idea?.batches.length);
+  function closeEditor() {
+    returnToEdit.current = true;
+    setEdit(null);
+    setRejectedEdit(undefined);
+  }
+  useLayoutEffect(() => {
+    if (!edit && returnToEdit.current) {
+      editButton.current?.focus();
+      returnToEdit.current = false;
+    }
+  }, [edit]);
+  const newBatch = idea?.batches.find((batch) => batch.id === ordered);
+  useLayoutEffect(() => {
+    if (newBatch) {
+      latest.current?.focus();
+      setOrdered(undefined);
+    }
+  }, [newBatch]);
+  const hasDraft = Boolean(idea?.revision && !idea.planningCount);
   const writing = idea?.status === "queued" || idea?.status === "running";
-  return <div className="wb" data-testid="idea-page"><Crumbs parent={idea && { to: paths.generation(idea.generationId), label: "Идеи по брифу" }} current="Идея" />
+  const batchLocked = commands.locked("batch", id);
+  const revising = commands.locked("revise", id);
+  const saving = commands.locked("editIdea", id);
+  const blocked = writing || edit !== null || revise !== null || batchLocked || revising || saving;
+  function cancelDelete() {
+    setConfirmDelete(false);
+    deleteButton.current?.focus();
+  }
+  return <div className="wb idea-page" data-testid="idea-page">
+    <Crumbs parent={idea && { to: paths.generation(idea.generationId), label: "Идеи по брифу" }} current="Идея" />
     {commands.feedback}<ReadNotice error={error} waiting={!idea} retry={refresh} />
     {idea && <>
-      <div className="wb-head"><div><p className="eyebrow">{modeName(idea.mode)} · Идея {numberLabel(idea.slot)}</p>
-         <h1>{idea.planningCount ? "Подбор сюжетов по брифу" : idea.title || `Идея ${idea.slot}`}</h1></div><StatusChip value={idea.status} /></div>
-        {idea.direction && <p className="wb-brief"><strong>Подсказка автору: </strong>{idea.direction}</p>}
-      {reference && <details className="wb-brief wb-reference">
-        <summary>{reference.supporting.length ? "Референсы" : "Референс"} исходной идеи · просмотрено источников: {reference.inspected}</summary>
-        <Reference item={reference} />
-        <p><strong>Почему выбран этот пример. </strong>{reference.comparison}</p>
-        {reference.supporting.map(item => <Reference key={item.source} item={item} />)}
-        <p><strong>Как адаптировали для ЗооУслуг. </strong>{reference.adaptation}</p>
-      </details>}
-      {idea.error && <p className="wb-alert" role="alert">{idea.error}</p>}
-      {idea.status === "failed" && <button className="wb-secondary" data-testid="retry-idea" disabled={commands.locked("retryIdea", id)}
-         onClick={() => void commands.send({ kind: "retryIdea", ideaId: id })}>{idea.planningCount ? "Повторить подбор сюжетов" : "Повторить эту идею"}</button>}
-      {!hasDraft && <p className="wb-brief">{idea.status === "failed" ? "Сценария пока нет." : "Здесь появятся описание и сценарий, когда автор подготовит идею."}</p>}
-      {hasDraft && <>
-        <section className="wb-panel"><div className="wb-section-head"><h2>Черновик сценария</h2><span className="wb-counter">Редакция {idea.revision}</span></div>
-          {edit && edit !== idea.revision && <p className="wb-help">Вы правите редакцию {edit}. Скопируйте свои изменения и нажмите «Отмена», чтобы открыть новую редакцию.</p>}
+      <div className="wb-head"><div>
+        <div className="wb-actions"><span className="wb-help">{modeName(idea.mode)} · Идея {numberLabel(idea.slot)}</span>
+          <span role="status"><StatusChip value={idea.status} /></span></div>
+        <ExpandableTitle>{ideaHeading(idea)}</ExpandableTitle></div></div>
+      {idea.status === "failed" && <div className="wb-actions">
+        <p className="wb-alert" role="alert">{idea.error ? publicError(idea.error) : "Не удалось подготовить идею."}</p>
+        <button className="wb-secondary" data-testid="retry-idea" disabled={commands.locked("retryIdea", id) || edit !== null}
+          onClick={() => void commands.send({ kind: "retryIdea", ideaId: id })}>Повторить попытку</button>
+      </div>}
+      {writing && <p className="wb-brief" role="status">{hasDraft ? "Обновляем сценарий. Пока вы видите предыдущую редакцию." :
+        "Здесь появится сценарий. Можно вернуться к списку идей."}</p>}
+      {hasDraft && <div className="idea-workspace">
+        <section className="wb-panel idea-script">
+          <div className="wb-section-head"><h2 ref={scriptHeading} tabIndex={-1}>Сценарий</h2><span className="wb-counter">Редакция {idea.revision}</span></div>
+          {edit && edit !== idea.revision && <p className="wb-alert" role="alert">
+            Вы правите редакцию {edit}. Скопируйте изменения и нажмите «Отмена», чтобы открыть новую редакцию.</p>}
           {edit ? <IdeaEditor key={rejectedEdit?.id || id} idea={rejectedEdit ? { ...idea, ...rejectedEdit.draft } : idea}
-            locked={writing || commands.locked("editIdea", id)} cancel={() => { setEdit(null); setRejectedEdit(undefined); }}
+            locked={writing || saving} saving={saving} cancel={closeEditor}
             save={(title, description, steps) => void commands.send({ kind: "editIdea", ideaId: id, expectedRevision: edit, title, description, steps })} />
-          : <><p className="wb-description preserve-lines">{idea.description}</p>
-            <ol className="wb-steps">{idea.steps.map((step, i) => <li key={i}><span>{idea.mode === "video" ? "Сцена" : "Карточка"} {i + 1}</span><p>{step}</p></li>)}</ol>
-            <div className="wb-actions"><button className="wb-secondary" data-testid="edit-idea" disabled={writing} onClick={() => { setEdit(idea.revision); setRevise(null); }}>Редактировать</button>
-              <button className="wb-link" data-testid="revise-idea" disabled={writing} aria-expanded={revise !== null} onClick={() => setRevise(revise ? null : idea.revision)}>Переработать идею</button></div>
+          : <>
+            <p className="wb-description preserve-lines">{idea.description}</p>
+            <div className="wb-actions idea-actions">
+              <button type="button" className="wb-secondary" data-testid="edit-idea" ref={editButton}
+                disabled={writing || revising || saving} onClick={() => { setEdit(idea.revision); setRevise(null); }}>Править текст</button>
+              <button type="button" className="wb-link" data-testid="revise-idea" disabled={writing || revising || saving}
+                aria-expanded={revise !== null} onClick={() => setRevise(revise ? null : idea.revision)}>
+                {revise ? "Закрыть правку" : "Дать замечание"}</button>
+              {!revise && !writing && <button type="button" className="wb-link idea-jump" onClick={() => order.current?.focus()}>К созданию</button>}
+              {idea.batches.length > 0 && <button type="button" className="wb-link" onClick={() => latest.current?.focus()}>К результатам</button>}
+            </div>
+            {revise && <form className="wb-form wb-inset" onSubmit={(e) => {
+              e.preventDefault();
+              if (!writing && !revising && remark.trim()) void commands.send({ kind: "revise", ideaId: id, expectedRevision: revise, note: remark.trim() });
+            }}>
+              {revise !== idea.revision && <p className="wb-alert" role="alert">Замечание относится к редакции {revise}.
+                Сверьте новый текст и заново откройте форму. Замечание останется в поле.</p>}
+              <label className="wb-field">Что изменить в идее?<textarea rows={2} data-testid="revision-note" required autoFocus
+                value={remark} disabled={revising} onChange={(e) => setRemark(e.target.value)} /></label>
+              <div><button className="wb-secondary" data-testid="submit-revision" disabled={writing || !remark.trim() || revising}>
+                Отправить на переработку</button></div>
+            </form>}
+            <Script idea={idea} />
           </>}
-          {revise && <form className="wb-form wb-inset" onSubmit={(e) => {
-            e.preventDefault(); if (remark.trim()) void commands.send({ kind: "revise", ideaId: id, expectedRevision: revise, note: remark.trim() });
-          }}>
-            {revise !== idea.revision && <p className="wb-help">Замечание относится к редакции {revise}. Сверьте новый текст и заново откройте форму. Замечание останется в поле.</p>}
-            <label className="wb-field">Что изменить в идее?<textarea rows={2} data-testid="revision-note" required value={remark}
-              disabled={commands.locked("revise", id)} onChange={(e) => setRemark(e.target.value)} /></label>
-            <div><button className="wb-secondary" data-testid="submit-revision" disabled={writing || !remark.trim() || commands.locked("revise", id)}>Отправить на переработку</button></div>
-          </form>}
         </section>
         <form className="wb-panel wb-order wb-form" onSubmit={(e) => {
-          e.preventDefault(); void commands.send({ kind: "batch", ideaId: id, note: note.trim(), expectedRevision: idea.revision, creativeCount });
+          e.preventDefault();
+          if (!blocked) void commands.send({ kind: "batch", ideaId: id, note: note.trim(), expectedRevision: idea.revision, creativeCount });
         }}>
-          <div><p className="eyebrow">Производство</p><h2>{hasBatches ? "Новая серия" : "Исполнения идеи"}</h2>
-            <p className="wb-help">{writing ? "Заказать исполнения можно после переработки идеи." :
-              `Каждое исполнение — отдельн${idea.mode === "video" ? "ый ролик" : "ая карусель"} по редакции ${idea.revision}.`}</p></div>
-           <CountSelector label="Количество исполнений" maximum={4} value={creativeCount}
-             disabled={commands.locked("batch", id)} onChange={setCreativeCount} />
-           {idea.direction && <p className="wb-help">При заказе серии Pi подберёт визуальное решение для каждого исполнения этого сценария.</p>}
+          <h2 tabIndex={-1} ref={order}>{idea.batches.length ? "Новая серия" : "Создать по сценарию"}</h2>
+          <CountSelector label={idea.mode === "video" ? "Количество роликов" : "Количество каруселей"} maximum={4}
+            value={creativeCount} disabled={batchLocked} onChange={setCreativeCount} />
           <label className="wb-field">Что учесть при создании?<textarea data-testid="batch-note" rows={2} placeholder="Необязательно"
-            disabled={commands.locked("batch", id)} value={note} onChange={(e) => setNote(e.target.value)} /></label>
-          <div><button className="wb-primary" data-testid="generate-batch" disabled={edit !== null || writing || commands.locked("batch", id)}
+            disabled={batchLocked} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+          {blocked && <p className="wb-help" role="status">{edit !== null || revise !== null ? "Сначала завершите правку сценария." :
+            writing ? "Дождитесь обновления сценария." : "Проверяем отправку…"}</p>}
+          <button className="wb-primary" data-testid="generate-batch" disabled={blocked}
             onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}>
-            Сгенерировать {creativeCount} {creativeCount === 1 ? "креатив" : "креатива"}</button></div>
+            Создать {creativeCount} {idea.mode === "video" ? creativeCount === 1 ? "ролик" : "ролика" :
+              creativeCount === 1 ? "карусель" : "карусели"}</button>
         </form>
-      </>}
+      </div>}
       {idea.batches.map((batch, i) => <section key={batch.id} className="wb-batch" data-testid="batch" data-id={batch.id}>
-        <div className="wb-section-head"><h2>Серия {i + 1}</h2><span className="wb-counter">Редакция {batch.revision}</span></div>
+        <div className="wb-section-head">
+          <h2 tabIndex={-1} ref={(newBatch ? batch.id === newBatch.id : i === idea.batches.length - 1) ? latest : undefined}>Серия {i + 1}</h2>
+          <span className="wb-counter">Редакция {batch.revision}</span></div>
         {batch.note && <p className="wb-note preserve-lines">Учесть при создании: {batch.note}</p>}
         <div className="wb-tiles">{batch.creatives.map((row) => <TilePreview key={row.id} row={row} mode={idea.mode}
           locked={commands.locked("favorite", row.id)} favorite={() => void commands.send({ kind: "favorite", creativeId: row.id, favorite: !row.favorite })} />)}</div>
         {!batch.creatives.length && <p className="wb-help">Все варианты этой серии удалены.</p>}
       </section>)}
-      <div className="wb-tail"><button className="wb-danger" data-testid="delete-idea" disabled={commands.locked("deleteIdea", id)}
-         onClick={() => { if (window.confirm(idea.planningCount ? "Отменить подбор для всей пачки?" : "Удалить эту идею из списка?")) void commands.send({ kind: "deleteIdea", ideaId: id }); }}>{idea.planningCount ? "Отменить подбор" : "Удалить идею"}</button></div>
+      <div className="wb-tail" onKeyDown={(e) => { if (confirmDelete && e.key === "Escape") cancelDelete(); }}>
+        <button type="button" className="wb-danger" data-testid="delete-idea" ref={deleteButton}
+          aria-expanded={confirmDelete} disabled={commands.locked("deleteIdea", id)}
+          onClick={() => setConfirmDelete(!confirmDelete)}>{idea.planningCount ? "Отменить создание идей" : "Удалить идею"}</button>
+        {confirmDelete && <div className="wb-actions wb-alert">
+          <p>{idea.planningCount ? "Отменить создание всех идей по брифу?" : "Удалить эту идею из списка?"}</p>
+          <button type="button" className="wb-secondary" autoFocus onClick={cancelDelete}>Оставить</button>
+          <button type="button" className="wb-danger" disabled={commands.locked("deleteIdea", id)}
+            onClick={() => void commands.send({ kind: "deleteIdea", ideaId: id })}>{idea.planningCount ? "Да, отменить" : "Да, удалить"}</button>
+        </div>}
+      </div>
     </>}
   </div>;
 }

@@ -1,10 +1,14 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { Link } from "react-router-dom";
+import { paths } from "../../../workbench/presentation/paths";
 import { useCreationStore } from "../../application/creation.store";
 import { RequestHistory } from "../components/RequestHistory";
 import { RequestResult } from "../components/RequestResult";
 
 /** Exposes the original request history and files through read-only actions. */
 export function StudioView() {
+  const result = useRef<HTMLDivElement>(null);
+  const opening = useRef<{ id: string; trigger: Element | null } | null>(null);
   const history = useCreationStore((state) => state.history);
   const historyLoaded = useCreationStore((state) => state.historyLoaded);
   const selectedId = useCreationStore((state) => state.selectedId);
@@ -22,33 +26,43 @@ export function StudioView() {
     return stopPolling;
   }, [startPolling, stopPolling]);
 
+  useLayoutEffect(() => {
+    if (loadingResult || opening.current?.id !== selectedId) return;
+    const { trigger } = opening.current;
+    opening.current = null;
+    if (document.activeElement !== trigger) return;
+    result.current?.focus({ preventScroll: true });
+    result.current?.scrollIntoView({ block: "start" });
+  }, [loadingResult, selectedId, selected]);
+
   return (
-    <>
-      <section className="workspace-heading" aria-labelledby="workspace-title">
-        <p className="eyebrow">История запросов</p>
-        <div className="heading-row">
-          <h1 id="workspace-title">Предыдущие работы</h1>
-        </div>
-        <p className="workspace-description">Откройте прежний запрос, чтобы посмотреть ответ и скачать его файлы.</p>
-      </section>
-      <div className="messages">
-        {connectionError && <p className="error-message" role="alert">{connectionError} Повторим проверку автоматически.</p>}
-        {errors.length > 0 && (
-          <div className="error-message" role="alert">
-            {errors.map((error, index) => <p key={`${index}-${error.message}`}>{error.message}</p>)}
-          </div>
-        )}
+    <div className="archive">
+      <div className="heading-row">
+        <h1>Предыдущие работы</h1>
+        <Link to={paths.home}>К генерациям</Link>
       </div>
-      <RequestHistory
-        requests={history}
-        selectedId={selectedId}
-        loaded={historyLoaded}
-        onSelected={(requestId) => { void selectRequest(requestId); }}
-        onRefresh={() => { void refresh(); }}
-      />
-      {loadingResult && !selected && <p className="muted" role="status">Открываем запрос…</p>}
-      {selected && <RequestResult request={selected} />}
-      <footer className="workspace-footer">Материалы остаются в студии. Публикация — только после вашей проверки.</footer>
-    </>
+      {connectionError && <p className="error-message" role="alert">
+        Не удалось обновить архив. Проверьте соединение. Повторим проверку автоматически.
+      </p>}
+      <div className="archive-columns">
+        <RequestHistory
+          requests={history}
+          selectedId={selectedId}
+          loaded={historyLoaded}
+          unavailable={!!connectionError}
+          onSelected={(requestId) => {
+            opening.current = { id: requestId, trigger: document.activeElement };
+            void selectRequest(requestId);
+          }}
+          onRefresh={refresh}
+        />
+        <div className="archive-detail" ref={result} tabIndex={-1} role="region" aria-label="Выбранная работа">
+          {!selected && selectedId && !connectionError && (loadingResult || !errors.length
+            ? <p className="muted" role="status">Открываем запрос…</p>
+            : <p className="error-message" role="alert">Не удалось открыть запрос. Выберите его ещё раз или обновите архив.</p>)}
+          {selected && <RequestResult key={selected.id} request={selected} />}
+        </div>
+      </div>
+    </div>
   );
 }

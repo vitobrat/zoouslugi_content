@@ -87,8 +87,10 @@ async function newGeneration(page, mode, text, ideas = 10) {
   await page.locator(`label:has(${t(`mode-${mode}`)}) span`).click();
   assert.ok(await page.$eval(t(`mode-${mode}`), (input) => input.checked));
   await page.locator(t("brief-input")).fill(text);
-  await page.select("form select", String(ideas));
+  await page.locator(`form label:has(input[data-count="${ideas}"]) span`).click();
+  assert.ok(await page.$eval(`form input[data-count="${ideas}"]`, (input) => input.checked));
   await page.waitForSelector(t("codex-model"));
+  if (mode === "carousel") await page.locator(`${t("model-settings")} summary`).click();
   const choice = async () => page.$$eval(".wb-codex select", (items) => items.map((item) => item.value));
   if (mode === "carousel") {
     assert.deepEqual(await choice(), ["gpt-6.3-astra", "high"]);
@@ -101,8 +103,11 @@ async function newGeneration(page, mode, text, ideas = 10) {
   }
   assert.deepEqual(await choice(), ["gpt-6.3-astra", "medium"]);
   await page.locator(t("submit-generation")).click();
-  await waitText(page, t("generation-codex"), "gpt-6.3-astra · medium");
   await waitText(page, t("ideas-progress"), `Готово ${ideas} из ${ideas}`);
+  const saved = await page.evaluate(async () => (await fetch(`/api/v1${location.hash.slice(1)}`)).json());
+  assert.deepEqual(saved.codex, { model: "gpt-6.3-astra", thinking: "medium" });
+  assert.equal(saved.idea_count, ideas);
+  assert.doesNotMatch(await page.$eval("main", (el) => el.textContent), /gpt-6\.3-astra|medium/u);
   assert.equal(await page.$$eval(t("idea-row"), (rows) => new Set(rows.map((r) => r.href)).size), ideas);
   await waitText(page, t("generation-page"), text);
   const generation = page.url();
@@ -115,7 +120,8 @@ async function newGeneration(page, mode, text, ideas = 10) {
 
 async function orderBatch(page, note, creatives = 4) {
   await page.locator(t("batch-note")).fill(note);
-  await page.select(".wb-order select", String(creatives));
+  await page.locator(`.wb-order label:has(input[data-count="${creatives}"]) span`).click();
+  assert.ok(await page.$eval(`.wb-order input[data-count="${creatives}"]`, (input) => input.checked));
   await page.locator(t("generate-batch")).click();
   await count(page, t("creative-tile"), creatives);
   assert.equal(await page.$$eval(t("open-creative"), (links) => new Set(links.map((a) => a.href)).size), creatives);
@@ -213,13 +219,13 @@ async function carouselJourney(page, server, session, dir, width) {
   const question = "Сколько карточек в этом исполнении?";
   const edit = "Измени финальную карточку";
   const { generation, idea } = await newGeneration(page, "carousel", brief);
-  await page.locator(".wb-reference summary").click();
+  await page.waitForSelector(".wb-reference a", { visible: true });
   await waitText(page, ".wb-reference", "Сюжет · Визуальная подача");
   await waitText(page, ".wb-reference", "Язык и реплики");
   assert.deepEqual(await page.$$eval(".wb-reference a", links => links.map(a => a.href)),
     ["https://example.org/story", "https://example.org/words"]);
   await snapshot(page, dir, "idea-sources", ".wb-reference");
-  await page.locator(".wb-reference summary").click();
+  assert.doesNotMatch(await page.$eval("main", (el) => el.textContent), /Вопрос в начале|Короткий ответ вместо пояснения|придумали новый финал/u);
   await orderBatch(page, note);
   await count(page, `${t("creative-tile")}[data-status="ready"]`, 3);
   await snapshot(page, dir, "carousel-batch", t("batch"));
@@ -236,6 +242,9 @@ async function carouselJourney(page, server, session, dir, width) {
   await page.waitForSelector(current(1));
   await waitText(page, t("version-description"), note);
   const originalCaption = await page.$eval(t("version-description"), (el) => el.textContent);
+  const sizes = await page.$$eval(".wb-caption p, .wb-thread p, .wb-chat textarea", (nodes) =>
+    nodes.map((node) => parseFloat(getComputedStyle(node).fontSize)));
+  assert.ok(sizes.length >= 3 && sizes.every((size) => size >= 24.75), JSON.stringify(sizes));
   assert.ok(!originalCaption.includes(early));
   const first = await inspectSlide(page, 1);
   await page.locator(named("button", "Следующая карточка")).click();
@@ -292,10 +301,12 @@ async function carouselJourney(page, server, session, dir, width) {
 async function videoJourney(page, session, dir, width) {
   const brief = `Показать регистрацию специалистов. Видеобриф ${width}`;
   const { generation, idea } = await newGeneration(page, "video", brief, 3);
-  await page.locator(".wb-reference summary").click();
-  await waitText(page, ".wb-reference", "придумали новый финал");
+  await page.waitForSelector(".wb-reference a", { visible: true });
+  const reference = await page.evaluate(async () => (await (await fetch(`/api/v1${location.hash.slice(1)}`)).json()).original_reference);
+  assert.match(reference.adaptation, /придумали новый финал/u);
+  assert.doesNotMatch(await page.$eval("main", (el) => el.textContent), /придумали новый финал|Вопрос в начале/u);
   await count(page, ".wb-reference a", 1);
-  await page.locator(".wb-reference summary").click();
+  assert.equal(await page.$eval(".wb-reference a", (link) => link.href), "https://example.org/story");
   await orderBatch(page, "Покажи финальный кадр", 2);
   await count(page, `${t("creative-tile")}[data-status="ready"]`, 2);
   await page.locator(`${slot(2)} a${t("open-creative")}`).click();
@@ -337,6 +348,9 @@ async function run(width, artifacts, browser) {
     });
     await page.goto(server.origin, { waitUntil: "domcontentloaded" });
     await waitText(page, "h3", "С чего начнём?");
+    await page.waitForFunction(() => document.querySelector(".brand-link img")?.naturalWidth > 0);
+    assert.equal(await page.$eval(".ui-size select", (el) => el.value), "normal");
+    assert.equal(await page.$eval(t("legacy-requests"), (el) => el.hash), "#/requests");
     const carousel = await carouselJourney(page, server, session, dir, width);
     const video = await videoJourney(page, session, dir, width);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -379,7 +393,7 @@ const artifacts = await mkdtemp("/tmp/opencode/pi-workbench-browser-");
 console.log(`Browser workbench evidence: ${artifacts}`);
 const browser = await puppeteer.launch({
   executablePath: path.join(root, manifest.relativePath), headless: true,
-  args: ["--disable-dev-shm-usage", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : [])],
+  args: ["--disable-dev-shm-usage", ...(process.getuid?.() === 0 || process.env.PI_TEST_NO_SANDBOX === "1" ? ["--no-sandbox"] : [])],
 });
 try {
   for (const width of [390, 1440]) await run(width, artifacts, browser);

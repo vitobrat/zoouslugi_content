@@ -1,10 +1,19 @@
-/** Offers only the supported batch sizes, including a single result. */
+import { useId } from "react";
+import "../brief.css";
+
+/** Keep every count one tap away, with native arrow-key navigation. */
 export function CountSelector({ label, maximum, value, disabled, onChange }: {
   label: string; maximum: number; value: number; disabled: boolean; onChange: (value: number) => void;
 }) {
-  return <label className="wb-field">{label}
-    <select value={value} disabled={disabled} onChange={(event) => onChange(Number(event.target.value))}>
-      {Array.from({ length: maximum }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
-    </select>
-  </label>;
+  const name = useId();
+  return <fieldset className="wb-formats brief-count" disabled={disabled}>
+    <legend>{label}</legend>
+    <div className={maximum === 10 ? "brief-ten" : "brief-four"}>
+      {Array.from({ length: maximum }, (_, i) => i + 1).map((count) => <label key={count}>
+        <input type="radio" name={name} data-count={count} value={count} checked={value === count}
+          onChange={() => onChange(count)} />
+        <span>{count}</span>
+      </label>)}
+    </div>
+  </fieldset>;
 }

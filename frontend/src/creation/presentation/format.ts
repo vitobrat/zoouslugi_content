@@ -8,6 +8,7 @@ export function formatStartedAt(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString("ru", {
     day: "numeric",
     month: "short",
+    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });

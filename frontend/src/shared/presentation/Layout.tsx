@@ -56,7 +56,7 @@ export function Layout() {
         </Link>
         <NavLink to={paths.archive} className="archive-link" data-testid="legacy-requests"
           aria-label="Архив · Предыдущие работы">Архив</NavLink>
-        <label className="ui-size"><span>Размер интерфейса</span>
+        <label className="ui-size"><span>Размер текста</span>
           <select value={size} onChange={(event) => setSize(event.target.value)}>
             <option value="normal">Обычный</option>
             <option value="large">Крупный</option>

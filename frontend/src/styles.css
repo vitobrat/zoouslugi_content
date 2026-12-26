@@ -79,7 +79,7 @@ h3 { font-size: var(--text-title); }
 .skip-link:not(:focus) { transform: translateY(-150%); }
 .app-shell { max-width: 1200px; margin-inline: auto; padding: 0 clamp(16px, 3.5vw, 48px); }
 .app-header, .brand-link, .ui-size { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.app-header { padding-block: 12px; gap: 8px 24px; }
+.app-header { padding-block: 12px; gap: 8px 24px; container-type: inline-size; }
 .brand-link, .archive-link { min-height: 44px; text-decoration: none; color: var(--ink); }
 .brand-link { margin-right: auto; }
 .brand-link span { font-size: var(--text-label); border-left: 1px solid #bebebe; padding-left: 12px; }
@@ -88,6 +88,14 @@ h3 { font-size: var(--text-title); }
 .ui-size { color: var(--sub); font-size: var(--text-meta); }
 .ui-size select { width: auto; min-height: 44px; font-size: var(--text-body); color: var(--ink); }
 .workspace { padding-block: 20px 48px; overflow-wrap: anywhere; }
+/* Mark the start of a focused region without outlining the entire document. */
+.workspace, .archive-detail { position: relative; }
+.workspace:focus-visible, .archive-detail:focus-visible { outline: none; }
+.workspace:focus-visible::before, .archive-detail:focus-visible::before {
+  content: ""; position: absolute; inset: 0 auto auto 0;
+  width: 3rem; border-top: 3px solid var(--focus); border-radius: 2px;
+}
+.archive-detail:focus-visible::before { left: 16px; }
 .eyebrow { color: var(--green); font-size: var(--text-meta); font-weight: 700; }
 .heading-row, .section-heading, .result-title { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .heading-row, .section-heading { justify-content: space-between; }
@@ -153,20 +161,26 @@ input::file-selector-button { color: var(--green); background: var(--accent); bo
   .history ul { max-height: 25vh; }
   .ui-size span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 }
-@media (max-width: 600px) {
-  :root { --text-reading: 1.375rem; --text-section: 1.375rem; }
-  .app-shell { padding-inline: 16px; }
+@media (max-width: 740px) {
   .app-header { gap: 8px 12px; padding-block: 8px; }
   .brand-link { display: grid; gap: 0; }
   .brand-link img { max-width: 32vw; height: auto; }
   .brand-link span { font-size: var(--text-meta); border: 0; padding: 0; }
   .ui-size select { padding-inline: 4px; }
+}
+@media (max-width: 600px) {
+  :root { --text-reading: 1.375rem; --text-section: 1.375rem; }
+  .app-shell { padding-inline: 16px; }
   .workspace { padding-top: 12px; }
   .brief-search { padding-inline: 12px; }
 }
 @media (max-width: 420px) {
   .app-header { gap: 8px; }
   .ui-size { margin-left: auto; }
+}
+@container (max-width: 19rem) {
+  .ui-size { flex-basis: 100%; justify-content: space-between; gap: 8px; }
+  .ui-size span { position: static; clip-path: none; width: auto; height: auto; overflow: visible; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; }

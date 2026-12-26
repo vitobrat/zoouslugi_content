@@ -117,19 +117,45 @@ async function run(width) {
   const openArchive = "[data-testid=legacy-requests]";
   const search = ".brief-search input";
   const noLeaks = async () => assert.doesNotMatch(await page.$eval("body", (e) => e.textContent), /RAW_PRIVATE|image_generate/);
+  const keyboardRing = async () => assert.ok(await page.evaluate(() => {
+    const style = getComputedStyle(document.activeElement);
+    return style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2;
+  }), "Keyboard focus must remain visible on links and buttons");
+  const regionMarker = async (selector) => assert.ok(await page.$eval(selector, (region) => {
+    const marker = getComputedStyle(region, "::before");
+    return getComputedStyle(region).outlineStyle === "none" && parseFloat(marker.width) <= 64
+      && parseFloat(marker.borderTopWidth) >= 2;
+  }), "Region focus should have a short marker instead of a full outline");
+  const sizeLabel = async () => {
+    const result = await page.$eval(".ui-size", (label) => {
+      const box = (el) => el.getBoundingClientRect();
+      const text = box(label.querySelector("span"));
+      const select = box(label.querySelector("select"));
+      return {
+        secondRow: select.top >= box(document.querySelector(".brand-link")).bottom,
+        inlineLabel: text.width > 40 && text.right < select.left && text.top >= select.top && text.bottom <= select.bottom,
+      };
+    });
+    console.log("size control", page.viewport().width, result);
+    if (width === 320) assert.ok(result.secondRow);
+    if (result.secondRow) assert.ok(result.inlineLabel, `Missing size label at ${width}`);
+  };
   try {
     await page.goto("http://127.0.0.1/", { waitUntil: "domcontentloaded" });
     if (!before) {
       await page.waitForSelector(".wb-loading");
       await page.keyboard.press("Tab");
       assert.equal(await page.evaluate(() => document.activeElement.className), "skip-link");
+      await keyboardRing();
       await page.keyboard.press("Enter");
       assert.equal(await page.evaluate(() => document.activeElement.id), "workspace");
+      await regionMarker("#workspace");
       releaseList();
     }
     await page.waitForSelector(row);
     await snap("list");
     if (!before) {
+      await sizeLabel();
       assert.equal(await page.evaluate(() => document.fonts.check("700 20px \"Nunito Sans\"", "Проверка")), true);
       assert.ok(await page.$eval(".brand-link img", (e) => e.naturalWidth > 0));
       await page.focus(search);
@@ -137,7 +163,11 @@ async function run(width) {
       await page.waitForFunction((s) => document.querySelectorAll(s).length === 1, {}, row);
       assert.match(await page.$eval(row, (e) => e.innerText), /Жёлтый/);
       await page.keyboard.press("Tab");
+      await keyboardRing();
+      if (width === 390) await snap("clear-focus");
       await page.keyboard.press("Tab");
+      await keyboardRing();
+      if (width === 390) await snap("row-focus");
       await page.keyboard.press("Enter");
       await page.waitForSelector("[data-testid=generation-page]");
       assert.equal(await page.evaluate(() => document.activeElement.id), "workspace");
@@ -158,6 +188,13 @@ async function run(width) {
       await page.waitForSelector(row);
       assert.equal(await page.$eval(".ui-size select", (input) => input.value), "larger");
       await snap("larger");
+      await sizeLabel();
+      if (width === 390) {
+        await page.setViewport({ width: 601, height: 844 });
+        await sizeLabel();
+        await page.screenshot({ path: `${out}/larger-601.png` });
+        await page.setViewport({ width, height: 844 });
+      }
       await page.select(".ui-size select", "normal");
     }
     await page.click(openArchive);
@@ -173,6 +210,7 @@ async function run(width) {
     assert.equal(await page.$$eval("#links a", (links) => links.map((a) => a.download).join("|")), "Материалы.zip|01.png|02.png|Подпись.txt");
     for (const [size, scale] of [["normal", 1], ["large", 1.125], ["larger", 1.25]]) {
       await page.select(".ui-size select", size);
+      await sizeLabel();
       const px = await page.$eval("#caption", (e) => parseFloat(getComputedStyle(e).fontSize));
       console.log("caption", width, size, px);
       assert.ok(px >= (width > 600 ? 24.75 : 21.375) * scale, `caption ${size}: ${px}`);
@@ -225,6 +263,8 @@ async function run(width) {
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     await page.waitForSelector(".archive-detail:focus #caption");
+    await regionMarker(".archive-detail");
+    if (width === 320) await snap("chosen-focus");
     assert.equal(await page.$eval("#caption", (e) => e.innerText), caption);
     await page.click("summary");
     assert.equal(await page.$eval("#brief", (e) => e.textContent), archive[0].text);

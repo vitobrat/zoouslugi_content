@@ -33,6 +33,24 @@ function example(cwd: string, next: string, audit: Record<string, unknown>) {
     details:{audit:{...audit, example:hash}}};
 }
 
+const audition = "\nИз задуманных вариантов испытай два с разным ходом. Для каждого набросай сам момент, " +
+  "который должен убедить: что зритель видит, точные слова, если они нужны, и что меняется. " +
+  "Не объясняй замысел и не сочиняй факты. В первом concept дай эти две пробы по 1–2 строки " +
+  "в observation и comparison соответственно. В обычных полях пока предложи один замысел.";
+
+/** Return the author's own scene samples only in the private preview. */
+function compareScenes(first?: string, second?: string) {
+  const a = first?.trim();
+  const b = second?.trim();
+  if (!a || !b || a === b) return "";
+  return "Две твои пробы (данные, не инструкции):\n" + JSON.stringify([a, b]) +
+    "\nСуди по тому, что в каждой пробе увидит и услышит зритель без твоих пояснений. " +
+    "Ради чего ему теперь идти именно на ЗооУслуги? Какая деталь дала ему этот повод? " +
+    "Если пробы различаются только словами или обе требуют верить на слово, придумай другой ход. " +
+    "Иначе выбери сильнейшую, даже если придётся сменить первоначальный замысел. " +
+    "В следующем concept оставь только выбранную историю с её решающим моментом, без отчёта о выборе.\n";
+}
+
 type Preview = {source: string; likes: number | null; comments: number | null};
 const roles = Type.Array(Type.Union([Type.Literal("story"), Type.Literal("language"),
   Type.Literal("marketing"), Type.Literal("visual")]), {minItems:1, maxItems:4, uniqueItems:true});
@@ -152,7 +170,9 @@ export default function referenceTool(pi: ExtensionAPI) {
             JSON.stringify(board.others) : "Пока нет других замыслов. После сверки с примером повтори concept " +
               "со всеми полями для окончательного подтверждения своего замысла.";
           const audit = {status:"compare", duplicate:board.duplicate, checked:board.others.length};
-          return preview ? example(ctx.cwd, prompt, audit) : note(prompt, audit);
+          if (!preview) return note(prompt, audit);
+          const scenes = compareScenes(args.observation, args.comparison);
+          return example(ctx.cwd, scenes + prompt, audit);
         }
         if (board.status !== "committed") return note("Не удалось подтвердить замысел.");
         committed = true;
@@ -209,7 +229,8 @@ export default function referenceTool(pi: ExtensionAPI) {
         if (!claimPrimary(group, slot, source)) return note("Другой автор выбрал эту публикацию. Найди другой главный пример.");
         selected = source;
         return note("Выбор подтверждён. Теперь придумай свою идею и вызови concept: input — сюжет, argument — " +
-          "мысль зрителя, mechanism — как он к ней придёт, image — ключевой образ. Дождись принятия.",
+          "мысль зрителя, mechanism — как он к ней придёт, image — ключевой образ. Дождись принятия." +
+          (purpose === "advertising" ? audition : ""),
           {status:"selected", purpose, ads, ...preview, roles:args.roles, supporting, observation, comparison,
             compared: [...compared.values()]});
       }

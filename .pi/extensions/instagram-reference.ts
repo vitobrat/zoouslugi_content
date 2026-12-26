@@ -19,26 +19,49 @@ function note(message: string, audit: Record<string, unknown> = {status: "failed
   return {content: [{type: "text" as const, text: message}], details: {audit}};
 }
 
-/** Reject incomplete, inconsistent or unrelated helper output before logging it. */
+/** Reject unrelated observations and unexpected fields before logging. */
 function verifiedLookup(text: string, input: string) {
   const row = JSON.parse(text);
+  const keys = (value: object, expected: string) => {
+    const actual = Object.keys(value).sort();
+    return actual.length === expected.split(",").length && actual.join(",") === expected;
+  };
   if (typeof row.at !== "string" || new Date(row.at).toISOString() !== row.at) return;
-  const fields = Object.keys(row).sort().join(",");
-  if (row.state === "error" && fields === "at,state") return row;
+  if (row.state === "error" && keys(row, "at,state")) return row;
   const query = encodeURIComponent(input).replace(/%20/g, "+").replace(/\(/g, "%28").replace(/\)/g, "%29");
   if (row.query !== input || row.url !== `https://zoouslugi.com/services?query=${query}&offset=0`) return;
-  if (row.state === "error" && fields === "at,query,state,url") return row;
+  if (row.state === "error" && keys(row, "at,query,state,url")) return row;
   if (typeof row.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(row.sha256)) return;
-  if (row.state === "loading" && fields === "at,query,sha256,state,url") return row;
-  if (fields !== "at,cards,query,sha256,state,url" || !Array.isArray(row.cards)) return;
-  if (row.state === "zero" && row.cards.length === 0) return row;
-  if (row.state !== "page" || !row.cards.length || row.cards.length > 12) return;
+  if (row.state === "loading" && keys(row, "at,query,sha256,state,url")) return row;
+  if (!Array.isArray(row.cards)) return;
+  const partial = row.state === "partial";
+  if (partial) {
+    if (!keys(row, "at,cards,query,sha256,state,total,url") || !Number.isInteger(row.total) ||
+        row.total < 1 || row.total > 12 || row.cards.length >= row.total) return;
+  } else {
+    if (!keys(row, "at,cards,query,sha256,state,url")) return;
+    if (row.state === "zero" && row.cards.length === 0) return row;
+    if (row.state !== "page" || !row.cards.length || row.cards.length > 12) return;
+  }
   const urls = new Set<string>();
   const service = /^https:\/\/zoouslugi\.com\/services\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  const privateWord = /(?<![\p{L}\p{N}_])(?:телефон|тел|почта|пароль|токен|адрес|улица|ул|домофон|квартира|кв|token|bearer|password|cookie|secret|api[-_ ]?key)(?![\p{L}\p{N}_])/iu;
+  const privateText = /[@<>\\]|:\/\/|[\p{L}\p{N}_]\.[a-zа-яё]{2,}(?![\p{L}\p{N}_])|[a-z0-9_-]{24,}/iu;
+  // Python str.isdigit includes non-decimal digits, but not fractions.
+  const digit = /[\p{Nd}\u{b2}-\u{b3}\u{b9}\u{1369}-\u{1371}\u{19da}\u{2070}\u{2074}-\u{2079}\u{2080}-\u{2089}\u{2460}-\u{2468}\u{2474}-\u{247c}\u{2488}-\u{2490}\u{24ea}\u{24f5}-\u{24fd}\u{24ff}\u{2776}-\u{277e}\u{2780}-\u{2788}\u{278a}-\u{2792}\u{10a40}-\u{10a43}\u{10e60}-\u{10e68}\u{11052}-\u{1105a}\u{1f100}-\u{1f10a}]/gu;
+  let previous = 0;
   for (const card of row.cards) {
-    if (Object.keys(card).sort().join(",") !== "title,url" || typeof card.url !== "string" ||
+    if (!keys(card, partial ? "position,title,url" : "title,url") || typeof card.url !== "string" ||
         !service.test(card.url) || urls.has(card.url) || typeof card.title !== "string" ||
-        !card.title.trim() || [...card.title].length > 240 || /[\p{C}@<>\\]/u.test(card.title)) return;
+        !card.title.trim() || [...card.title].length > 240 || /[\p{C}\p{Z}]/u.test(card.title.replace(/[ \u00a0]/g, "")) ||
+        (card.title.match(digit)?.length ?? 0) > 6) return;
+    // Python re.I also folds dotted and dotless I. Preserve the observed title.
+    const probe = card.title.replace(/[İı]/g, "i");
+    if (privateWord.test(probe) || privateText.test(probe)) return;
+    if (partial) {
+      if (!Number.isInteger(card.position) || card.position <= previous || card.position > row.total) return;
+      previous = card.position;
+    }
     urls.add(card.url);
   }
   return row;
@@ -110,7 +133,8 @@ export default function referenceTool(pi: ExtensionAPI) {
         "Start with purpose (input: advertising or editorial). profile takes an Instagram handle and page. " +
         "Optional product_lookup before select: input only, literal public Russian service query (1–80 chars), " +
         "no names, contacts, private data or URLs. Returns untrusted first-page titles/links, explicit zero, " +
-        "loading or error. Product evidence only, not a reference or ad. " +
+        "loading or error. A partial result is incomplete: total counts first-page rows, position is " +
+        "one-based. Empty cards in partial do not mean zero results. Product evidence only, not a reference or ad. " +
         "Select the primary URL with roles, observation, comparison and optional supporting sources. " +
         "Advertising requires ads: 3 viewed promotions, one used as marketing. After select call concept " +
         "(input = plot, argument, mechanism, image), wait for confirmation. Explain in Russian." : ""),

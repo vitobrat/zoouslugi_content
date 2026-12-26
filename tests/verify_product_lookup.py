@@ -25,6 +25,62 @@ ERROR = "Груминг"
 FAULTS = ("Подмена", "Пусто", "Чужая ссылка", "Лишнее поле", "Время", "Хеш", "Дубль", "Сбой", "Лимит")
 
 
+PARTIAL = {"кролик": (7, "СкрытыйА 123 45 67"), "передержка": (3, "СкрытыйБ 1234 5678"),
+           "Все скрыты": (1, "СкрытыйВ@example.org")}
+HIDDEN_PATH = "/services/eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+
+
+def partial_page(query, title):
+    """Return synthetic HTML and the expected non-contiguous receipt."""
+    skip, hidden = PARTIAL[query]
+    total = 1 if query == "Все скрыты" else 12
+    html, visible = [], []
+    for pos in range(1, total + 1):
+        if pos == skip:
+            path, label = HIDDEN_PATH, hidden
+        else:
+            path = SERVICE[:-12] + f"{pos:012d}"
+            label = f"{title} №{pos}"
+            if pos == 1:
+                label += "\u00a0½½½½½½½ ²³⁴⁵"
+            visible.append({"position": pos, "url": ORIGIN + path, "title": label})
+        html.append(f"<article><a href=\"{path}\" aria-label=\"Открыть услугу {label}\"></a>"
+                    f"<h3>{label}</h3></article>")
+    return "<html><body>" + "".join(html) + "</body></html>", total, visible
+
+
+def invalid_observations():
+    """Feed malformed helper replies directly to the real extension."""
+    card = {"position": 2, "url": ORIGIN + SERVICE, "title": "Выгул"}
+    other = {**card, "url": ORIGIN + SERVICE[:-12] + "000000000001"}
+    rows = {
+        "Нет номера": {"cards": [{k: v for k, v in card.items() if k != "position"}]},
+        "Дробный номер": {"cards": [{**card, "position": 1.5}]},
+        "Нулевой номер": {"cards": [{**card, "position": 0}]},
+        "Большой номер": {"cards": [{**card, "position": 4}]},
+        "Назад": {"cards": [card, {**other, "position": 1}]},
+        "Повтор номера": {"cards": [card, other]},
+        "Повтор ссылки": {"cards": [card, {**card, "position": 3}]},
+        "Вся страница": {"cards": [{**card, "position": 1}], "total": 1},
+        "Нет мест": {"total": 0, "cards": []},
+        "Длинная страница": {"total": 13},
+        "Строка": {"total": "3"},
+        "Лишняя метка": {"reason": "PRIVATE_EVIDENCE"},
+        "Лишнее в строке": {"cards": [{**card, "contact": False}]},
+        "Числа": {"cards": [{**card, "title": "СкрытыйГ 123 45 67"}]},
+        "Степени": {"cards": [{**card, "title": "СкрытыйЖ ²³⁴⁵⁶⁷⁸"}]},
+        "Буквы": {"cards": [{**card, "title": "СкрытыйЗ APİ-key"}]},
+        "Частное": {"cards": [{**card, "title": "СкрытыйД телефон"}]},
+        "Сайт": {"cards": [{**card, "title": "СкрытыйЕ.рф"}]},
+        "Неверная карточка": {"cards": [{**card, "url": ORIGIN + "/services/map"}]},
+        "Неверный ноль": {"state": "zero", "cards": []},
+        "Мнимая полнота": {"state": "page"},
+    }
+    return {q: json.dumps({"state": "partial", "query": q, "url": ORIGIN + path_for(q),
+                           "at": "2026-12-26T00:00:00.000Z", "sha256": "a" * 64,
+                           "total": 3, "cards": [card], **changes}) for q, changes in rows.items()}
+
+
 def path_for(query):
     return "/services?" + urlencode({"query": query, "offset": 0})
 
@@ -38,7 +94,8 @@ def pages(title):
     shell = "<html><body><p>Загружаем услуги...</p>{}</body></html>"
     article = (f"<article><a href=\"{SERVICE}\" aria-label=\"Открыть услугу {title}\"></a>"
                f"<h3>{title}</h3><span>UNRELATED_DATA</span></article>")
-    return {path_for(QUERY): shell.format(article),
+    return {**{path_for(q): partial_page(q, title)[0] for q in PARTIAL},
+            path_for(QUERY): shell.format(article),
             path_for(ZERO): shell.format("<h2>Услуги не найдены</h2>"),
             path_for(LOADING): shell.format("")}
 
@@ -46,7 +103,7 @@ def pages(title):
 def install_transport(root, title):
     """Run the release lookup with only its HTTP transport replaced."""
     source = fixture.PROJECT / "pi_runtime/product_lookup.py"
-    faults = {}
+    faults = invalid_observations()
     for query in FAULTS[:-2]:
         record = {"query": query, "at": "2026-12-26T00:00:00.000Z", "url": ORIGIN + path_for(query),
                   "state": "page", "sha256": "a" * 64, "cards": [{"url": ORIGIN + SERVICE, "title": title}]}
@@ -96,7 +153,8 @@ def rounds():
     return [
         [lookup(QUERY), *fixture.ROUNDS[0][:3]],
         [lookup(QUERY), lookup(ZERO), lookup(LOADING), lookup(ERROR), lookup("https://example.org"),
-         {**lookup(QUERY), "page": 2}, lookup("а" * 81), *map(lookup, FAULTS)],
+         {**lookup(QUERY), "page": 2}, lookup("а" * 81), *map(lookup, FAULTS),
+         *map(lookup, PARTIAL), *map(lookup, invalid_observations())],
         [{"action": "web_read", "input": product}, {"action": "web_read", "input": ORIGIN + path_for(QUERY)},
          {**fixture.INSPECT, "input": product},
          {"action": "view", "input": fixture.FIRST}, {"action": "view", "input": fixture.SECOND}],
@@ -157,11 +215,13 @@ async def drive(root, server, slot):
 
 def verify(root, server, title, log, trace, session_id):
     """Bind the receipt, trace and next model input to the same call."""
-    assert (root / "fetches").read_text().splitlines() == list(map(path_for, [QUERY, ZERO, LOADING, ERROR]))
+    assert (root / "fetches").read_text().splitlines() == list(map(path_for, [QUERY, ZERO, LOADING, ERROR, *PARTIAL]))
     assert len(server.requests) == len(server.rounds) + 1
     wire = json.dumps(server.requests, ensure_ascii=False)
     assert "PRIVATE_EVIDENCE" not in wire and "UNRELATED_DATA" not in wire
     assert title in wire and f"Выгул собаки, зона {3 - int(root.name)}" not in wire
+    for output in (wire, trace.read_text(), log.read_text()):
+        assert "Скрытый" not in output and HIDDEN_PATH not in output
     claims = [p for p in (root.parent / "claims").iterdir() if p.is_symlink()]
     assert len(claims) == 1 and claims[0].name == hashlib.sha256(b"instagram:first").hexdigest()
     tools = {t["function"]["name"]: t["function"] for t in server.requests[0]["tools"]}
@@ -182,6 +242,8 @@ def verify(root, server, title, log, trace, session_id):
     for cid in ("0_0", "2_0", "2_1", "2_2", "3_0", "4_0", "4_1", "4_2", "4_4", "5_0", "6_1"):
         assert ends["call_" + cid]["audit"]["status"] == "failed", cid
     expected = ["page", "zero", "loading", "error", "error", "error", "error"] + ["error"] * len(FAULTS)
+    expected += ["partial"] * len(PARTIAL) + ["error"] * len(invalid_observations())
+    assert len(expected) == len(server.rounds[1])
     for i, state in enumerate(expected):
         cid = f"call_1_{i}"
         audit = ends[cid]["audit"]
@@ -189,7 +251,15 @@ def verify(root, server, title, log, trace, session_id):
         assert audit["status"] == ("failed" if state == "error" else "returned")
         assert row["state"] == state and row["at"].endswith("Z")
         assert datetime.fromisoformat(row["at"]).tzinfo
-        if i < 4:
+        if state == "partial":
+            query = server.rounds[1][i]["input"]
+            html, total, cards = partial_page(query, title)
+            assert row == {"state": "partial", "query": query, "url": ORIGIN + path_for(query),
+                           "at": row["at"], "sha256": hashlib.sha256(html.encode()).hexdigest(),
+                           "total": total, "cards": cards}
+            assert set(audit) == {"status", "lookup"}
+            print(cid, query, total, [card["position"] for card in cards])
+        elif i < 4:
             query = server.rounds[1][i]["input"]
             assert row["query"] == query and row["url"] == ORIGIN + path_for(query)
             if i < 3:
@@ -198,6 +268,8 @@ def verify(root, server, title, log, trace, session_id):
             assert set(row) == {"state", "at"}
         if i == 0:
             assert row["cards"] == [{"url": ORIGIN + SERVICE, "title": title}]
+        elif state == "partial":
+            assert len(row["cards"]) < row["total"]
         elif i == 1:
             assert row["cards"] == []
         else:

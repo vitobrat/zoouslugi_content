@@ -91,21 +91,28 @@ def _parse(body: bytes) -> dict:
             return {"state": "loading"}
         raise ValueError("Missing catalog")
 
-    cards = {}
-    for article in articles:
+    seen = set()
+    visible = []
+    for position, article in enumerate(articles, 1):
         anchors = article.xpath(".//a[starts-with(@href, \"/services/\")]")
         headings = article.xpath(".//h3")
         if len(anchors) != 1 or len(headings) != 1 or len(headings[0]):
             raise ValueError("Ambiguous service")
         path = anchors[0].get("href")
         title = headings[0].text or ""
-        if (not SERVICE.fullmatch(path) or path in cards or not title.strip() or len(title) > 240
-                or not title.replace("\u00a0", " ").isprintable() or PRIVATE.search(title)
-                or sum(map(str.isdigit, title)) > 6
+        if (not SERVICE.fullmatch(path) or path in seen or not title.strip() or len(title) > 240
+                or not title.replace("\u00a0", " ").isprintable()
                 or anchors[0].get("aria-label") != "Открыть услугу " + title):
             raise ValueError("Unconfirmed title")
-        cards[path] = title
-    return {"state": "page", "cards": [{"url": ORIGIN + path, "title": name} for path, name in cards.items()]}
+        seen.add(path)
+        if PRIVATE.search(title) or sum(map(str.isdigit, title)) > 6:
+            continue
+        visible.append((position, ORIGIN + path, title))
+    if len(visible) != len(articles):
+        return {"state": "partial", "total": len(articles), "cards": [
+            {"position": position, "url": url, "title": title} for position, url, title in visible
+        ]}
+    return {"state": "page", "cards": [{"url": url, "title": title} for _, url, title in visible]}
 
 
 def lookup(query: str) -> dict:

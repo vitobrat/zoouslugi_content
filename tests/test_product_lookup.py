@@ -108,8 +108,8 @@ def test_rejection_precedes_io_without_echo(transport, query):
     ("", "error"), ("<script>Загружаем услуги...</script>", "error"), ("<p>Услуги не найдены</p>", "error"),
     (ZERO + CARD, "error"), (ZERO + ZERO, "error"), (CARD + CARD, "error"), ("<article></article>", "error"),
     (CARD.replace(PATH, "https://example.org" + PATH), "error"), (CARD.replace(PATH, PATH + "?x"), "error"),
-    (CARD.replace("Выгул", "Иное", 1), "error"), (CARD.replace("Выгул", "Выгул 999 123 45 67"), "error"),
-    (CARD.replace("Выгул", "А" * 241), "error"), (CARD.replace("Выгул", "Кот@example.org"), "error"),
+    (CARD.replace("Выгул", "Иное", 1), "error"), (CARD.replace("Выгул", "Выгул 999 123 45 67"), "partial"),
+    (CARD.replace("Выгул", "А" * 241), "error"), (CARD.replace("Выгул", "Кот@example.org"), "partial"),
     (CARD.replace("</h3>", "</h3><h3>Кот</h3>"), "error"), (ZERO + f"<a href=\"{PATH}\"></a>", "error"),
 ])
 def test_states_and_ambiguity(transport, fragment, state):
@@ -117,8 +117,8 @@ def test_states_and_ambiguity(transport, fragment, state):
     result = probe.lookup("Няня")
     assert result["state"] == state
     assert ("sha256" in result) == (state != "error")
-    assert ("cards" in result) == (state in {"zero", "page"})
-    assert (result.get("cards") == []) == (state == "zero")
+    assert ("cards" in result) == (state in {"zero", "page", "partial"})
+    assert (result.get("cards") == []) == (state in {"zero", "partial"})
 
 
 def test_chunked_and_page_boundary(transport):

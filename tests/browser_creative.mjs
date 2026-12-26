@@ -118,11 +118,21 @@ async function check(width) {
     assert.match(await page.$eval(t("slide-image"), (el) => el.src), /v2\/files\/9.png$/u);
     await page.click(`${t("version-tab")}[data-number="1"]`);
     if (unavailable) {
+      const selected = `${t("slide-thumb")}[aria-pressed="true"]`;
       await page.waitForSelector(".wb-stage [role=alert]");
+      await page.waitForSelector(`${selected} span:only-child`, { visible: true });
+      assert.equal(await page.$eval(selected, (button) => button.innerText), "01");
+      assert.equal(await page.$(`${selected} img`), null);
       await snap("image-error");
       unavailable = false;
       await page.locator(".wb-stage button").click();
-      await page.waitForFunction((s) => document.querySelector(s)?.naturalWidth > 0, {}, t("slide-image"));
+      await page.waitForFunction((main, thumb) => {
+        const image = document.querySelector(main);
+        const preview = document.querySelector(thumb);
+        return image?.naturalWidth > 0 && preview?.naturalWidth > 0 && preview.currentSrc === image.currentSrc;
+      }, {}, t("slide-image"), `${selected} img`);
+      await page.$eval(selected, (button) => button.scrollIntoView({ block: "center" }));
+      await snap("image-restored");
     }
     assert.match(await page.$eval(t("slide-image"), (el) => el.src), /v1\/files\/1.png$/u);
     assert.match(await page.$eval(t("download"), (el) => el.href), /v1\/files/u);

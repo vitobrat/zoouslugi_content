@@ -29,7 +29,7 @@ function Caption({ text, mode }: { text: string; mode: Mode }) {
 function Slides({ images }: { images: VersionFile[] }) {
   const [index, setIndex] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const [missingThumbs, setMissingThumbs] = useState<string[]>([]);
   const strip = useRef<HTMLDivElement>(null);
   const image = images[index];
   const last = images.length - 1;
@@ -51,9 +51,12 @@ function Slides({ images }: { images: VersionFile[] }) {
     }}>
     <div className="wb-stage">
       {failed ? <div role="alert">Не удалось загрузить карточку.
-        <button className="wb-link" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Загрузить снова</button>
+        <button className="wb-link" onClick={() => setFailed(false)}>Загрузить снова</button>
       </div> : <a href={image.url} target="_blank" rel="noopener noreferrer" aria-label={`Открыть карточку ${index + 1} полностью`}>
-        <img key={`${image.url}:${attempt}`} data-testid="slide-image" src={image.url} onError={() => setFailed(true)}
+        <img key={image.url} data-testid="slide-image" src={image.url} onError={() => setFailed(true)}
+          onLoad={() => {
+            if (missingThumbs.includes(image.name)) setMissingThumbs((names) => names.filter((name) => name !== image.name));
+          }}
           alt={`Карточка ${index + 1} из ${images.length}`} /></a>}
     </div>
     <div className="wb-slide-nav">
@@ -63,7 +66,11 @@ function Slides({ images }: { images: VersionFile[] }) {
     </div>
     <div ref={strip} className="wb-strip" role="group" aria-label="Карточки по порядку">{images.map((file, i) =>
       <button key={file.name} tabIndex={i === index ? 0 : -1} aria-label={`Показать карточку ${i + 1}`} aria-pressed={i === index}
-        data-testid="slide-thumb" onClick={() => show(i)}><img alt="" loading="lazy" src={file.url} /><span>{numberLabel(i + 1)}</span></button>)}</div>
+        data-testid="slide-thumb" onClick={() => show(i)}>
+        {!missingThumbs.includes(file.name) && <img alt="" loading="lazy" src={file.url}
+          onError={() => setMissingThumbs((names) => [...names, file.name])} />}
+        <span>{numberLabel(i + 1)}</span>
+      </button>)}</div>
   </div>;
 }
 

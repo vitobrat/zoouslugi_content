@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { Mode, Mutation, Status } from "../../domain/workbench";
 import { paths } from "../paths";
+import { publicError } from "../publicError";
 
 const labels = {
   queued: "В очереди", running: "В работе", ready: "Готово", partial: "Частично готово", failed: "Ошибка",
@@ -20,14 +21,16 @@ export function StatusChip({ value }: { value: Status }) {
 
 export function Crumbs({ parent, current }: { parent?: { to: string; label: string }; current: string }) {
   return <nav className="wb-crumbs" aria-label="Путь">
-    <Link to={paths.home}>Генерации</Link><span aria-hidden="true">/</span>
-    {parent && <><Link to={parent.to}>{parent.label}</Link><span aria-hidden="true">/</span></>}
-    <span aria-current="page">{current}</span>
+    <ol>
+      <li><Link to={paths.home}>Генерации</Link></li>
+      {parent && <li><Link to={parent.to}>{parent.label}</Link></li>}
+      <li aria-current="page">{current}</li>
+    </ol>
   </nav>;
 }
 
 export function ReadNotice({ error, waiting, retry }: { error?: string; waiting?: boolean; retry: () => void }) {
-  if (error) return <div className="wb-alert" role="alert">{error} <button type="button" className="wb-link" onClick={retry}>Обновить</button></div>;
+  if (error) return <div className="wb-alert" role="alert">{publicError(error)} <button type="button" className="wb-link" onClick={retry}>Обновить</button></div>;
   return waiting ? <p className="wb-loading" role="status">Загружаем…</p> : null;
 }
 

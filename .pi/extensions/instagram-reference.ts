@@ -208,8 +208,15 @@ export default function referenceTool(pi: ExtensionAPI) {
         }
         if (!claimPrimary(group, slot, source)) return note("Другой автор выбрал эту публикацию. Найди другой главный пример.");
         selected = source;
-        return note("Выбор подтверждён. Теперь придумай свою идею и вызови concept: input — сюжет, argument — " +
-          "мысль зрителя, mechanism — как он к ней придёт, image — ключевой образ. Дождись принятия.",
+        const message = purpose === "advertising"
+          ? "Выбор подтверждён. Сначала найди три разных дела, которые у героев и так есть в этой ситуации. " +
+            "По одному на каждую мысленную пробу. Как тем же действием заодно дать зрителю самому заметить, " +
+            "зачем ему предложение из брифа? Из этого и придумай событие. Не приписывай сайту новых возможностей. " +
+            "Выбери естественный ход. Вызови concept: input — сюжет, argument — мысль зрителя, " +
+            "mechanism — что делает герой и как зритель при этом понимает выгоду, image — ключевой образ. Дождись принятия."
+          : "Выбор подтверждён. Теперь придумай свою идею и вызови concept: input — сюжет, argument — " +
+            "мысль зрителя, mechanism — как он к ней придёт, image — ключевой образ. Дождись принятия.";
+        return note(message,
           {status:"selected", purpose, ads, ...preview, roles:args.roles, supporting, observation, comparison,
             compared: [...compared.values()]});
       }

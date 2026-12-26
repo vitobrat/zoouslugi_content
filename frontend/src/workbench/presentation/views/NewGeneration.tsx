@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { CodexSelection, Mode } from "../../domain/workbench";
-import { AttachmentPolicy } from "../../../creation/domain/model/attachment-policy";
+import { briefProblem, modelChoice } from "../brief";
+import { BriefFiles, type Selection } from "../components/BriefFiles";
 import { useCommands } from "../Commands";
 import { paths } from "../paths";
 import { RuntimeNotice } from "../RuntimeNotice";
-import { Crumbs, modeName, ReadNotice } from "../components/Common";
+import { Crumbs, modeName } from "../components/Common";
 import { useSnapshot } from "../hooks";
 import { CountSelector } from "../components/CountSelector";
 
@@ -26,15 +27,14 @@ export function NewGeneration() {
   const [planStyles, setPlanStyles] = useState(false);
   const { data: catalog, error, refresh } = useSnapshot("codex", "", false);
   const [choice, setChoice] = useState(remembered);
-  const codex = choice && catalog && Object.hasOwn(catalog.models, choice.model)
-    && catalog.models[choice.model].includes(choice.thinking) ? choice : catalog?.default;
+  const codex = catalog && modelChoice(catalog, choice);
   function choose(next: CodexSelection) {
     setChoice(next);
     try { localStorage.setItem(preference, JSON.stringify(next)); } catch { /* Optional preference. */ }
   }
   const [text, setText] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [fileError, setFileError] = useState("");
+  const [selection, setSelection] = useState<Selection>({ files: [], error: "" });
+  const problem = briefProblem(text);
   const commands = useCommands(paths.newGeneration, (r) => { void navigate(paths.generation(r.id), { replace: true }); }, ({ command }) => {
     if (command.kind === "generate") {
       setMode(command.mode);
@@ -42,70 +42,71 @@ export function NewGeneration() {
       setPlanStyles(command.planStyles ?? false);
       setChoice(command.codex);
       setText(command.text);
-      setFiles([...command.files]);
-      setFileError("");
+      setSelection({ files: command.files, error: "" });
     }
   });
   const locked = commands.locked("generate", "new");
-  return <div className="wb wb-narrow"><Crumbs current="Новая генерация" />
-    <div className="wb-head"><div><p className="eyebrow">Бриф</p><h1>Новая генерация</h1>
-      <p className="wb-sub">Выберите, сколько идей предложить по брифу. Для любой из них можно отдельно заказать карусели или видео.</p></div></div>
+  const ready = codex && !locked && !problem && !selection.error;
+  return <div className="wb wb-narrow brief"><Crumbs current="Новая генерация" />
+    <h1>Новая генерация</h1>
     <RuntimeNotice />
     {commands.feedback}
     <form className="wb-panel wb-form" onSubmit={(event) => {
       event.preventDefault();
-      if (codex && text.trim() && !locked && !fileError) void commands.send({ kind: "generate", mode, text: text.trim(), files, ideaCount, planStyles, codex });
+      if (ready && codex) void commands.send({ kind: "generate", mode, text: text.trim(), files: selection.files, ideaCount, planStyles, codex });
     }}>
-      <fieldset className="wb-formats" disabled={locked}><legend>Формат</legend>
-        <div className="format-options">{(["carousel", "video"] as const).map((value) => <label key={value}>
-          <input type="radio" name="mode" className="visually-hidden" data-testid={`mode-${value}`}
-            checked={mode === value} onChange={() => setMode(value)} /><span>{modeName(value)}</span>
-        </label>)}</div></fieldset>
-      <CountSelector label="Количество идей" maximum={10} value={ideaCount} disabled={locked} onChange={setIdeaCount} />
-      <ReadNotice error={error} waiting={!catalog} retry={refresh} />
-      {catalog && codex && <fieldset className="wb-formats wb-codex" disabled={locked}>
-        <legend>Подписка Codex</legend>
-        <div className="wb-codex-fields">
-          <label className="wb-field">Модель
-            <select data-testid="codex-model" value={codex.model} onChange={(e) => {
-              const model = e.target.value;
-              choose({ model, thinking: catalog.models[model].includes(codex.thinking) ? codex.thinking : catalog.default.thinking });
-            }}>
-              {Object.keys(catalog.models).map((id) => <option key={id} value={id}>
-                {id.replace(/^gpt-/, "GPT-").replace(/-([a-z])([a-z]+)$/, (_, first, rest) => ` ${first.toUpperCase()}${rest}`)}
-              </option>)}
-            </select>
-          </label>
-          <label className="wb-field">Уровень рассуждения
-            <select data-testid="codex-thinking" value={codex.thinking} onChange={(e) => choose({ model: codex.model, thinking: e.target.value })}>
-              {catalog.models[codex.model].map((level) => <option key={level} value={level}>{efforts[level]} · {level}</option>)}
-            </select>
-          </label>
-        </div>
-        <p className="wb-help">Для всех идей, исполнений и правок этого брифа. Выбор запомнится в этом браузере.</p>
-      </fieldset>}
-      <p className="wb-help">Каждый автор сначала сравнит публикации по вашей задаче и отклику аудитории, затем предложит идею для ЗооУслуг.</p>
-      <label><input type="checkbox" checked={planStyles} disabled={locked} onChange={(e) => setPlanStyles(e.target.checked)} />
-        {" "}Планировать разные стили для исполнений выбранной идеи</label>
-      <label className="wb-field">Бриф<textarea data-testid="brief-input" rows={5} required value={text} disabled={locked}
-        placeholder="Кого хотим заинтересовать, о чём рассказать и к какому действию подвести?"
-        onChange={(e) => setText(e.target.value)} /></label>
-      <label className="wb-field">Исходники <small>Необязательно · до 8 файлов, всего до 32 МиБ</small>
-        <input type="file" multiple data-testid="source-files" disabled={locked} onChange={(e) => {
-          const next = [...files, ...Array.from(e.target.files ?? [])];
-          const problem = AttachmentPolicy.validate(next);
-          setFileError(problem || "");
-          setFiles(problem ? [] : next);
-          e.target.value = "";
-        }} /></label>
-      {fileError && <div className="wb-alert" role="alert">{fileError} Выбор сброшен. Выберите файлы заново или
-        {" "}<button type="button" className="wb-link" data-testid="continue-without-files"
-          onClick={() => setFileError("")}>продолжите без вложений</button>.</div>}
-      {files.length > 0 && <ul className="wb-files">{files.map((file, i) => <li key={`${i}:${file.name}`}>
-        <span>{file.name}</span><button type="button" className="wb-link" disabled={locked} aria-label={`Убрать ${file.name}`}
-          onClick={() => { setFiles(files.filter((_, n) => n !== i)); setFileError(""); }}>Убрать</button></li>)}</ul>}
-      <div><button className="wb-primary" data-testid="submit-generation" disabled={!codex || locked || !text.trim() || Boolean(fileError)}>
-        Предложить {ideaCount} {ideaCount === 1 ? "идею" : ideaCount <= 4 ? "идеи" : "идей"} <span aria-hidden="true">→</span></button></div>
+      <label className="wb-field">Бриф
+        <textarea data-testid="brief-input" rows={4} required value={text} disabled={locked}
+          aria-invalid={Boolean(text && problem)} aria-describedby={text && problem ? "brief-problem" : undefined}
+          placeholder="О чём рассказать, кому и с какой целью?"
+          onChange={(e) => setText(e.target.value)} />
+      </label>
+      {text && problem && <p id="brief-problem" role="alert" className="wb-alert">{problem}</p>}
+      <BriefFiles selection={selection} change={setSelection} disabled={locked} />
+      <div className="brief-options">
+        <fieldset className="wb-formats" disabled={locked}><legend>Формат</legend>
+          <div className="format-options">{(["carousel", "video"] as const).map((value) => <label key={value}>
+            <input type="radio" name="mode" className="visually-hidden" data-testid={`mode-${value}`}
+              checked={mode === value} onChange={() => setMode(value)} /><span>{modeName(value)}</span>
+          </label>)}</div>
+        </fieldset>
+        <CountSelector label="Количество идей" maximum={10} value={ideaCount} disabled={locked} onChange={setIdeaCount} />
+      </div>
+      <label className="brief-styles"><input type="checkbox" checked={planStyles} disabled={locked}
+        onChange={(e) => setPlanStyles(e.target.checked)} />
+        Разные стили для исполнений одной идеи</label>
+      {error ? <div role="alert" className="wb-alert">Не удалось загрузить список моделей.
+        {" "}<button type="button" className="wb-link" onClick={refresh}>Обновить</button>
+      </div> : !catalog && <p className="wb-loading" role="status">Загружаем модели…</p>}
+      {catalog && codex && <details className="wb-codex" data-testid="model-settings">
+        <summary>Модель и уровень рассуждения</summary>
+        <fieldset className="wb-formats" disabled={locked}>
+          <legend>Настройки Codex</legend>
+          <div className="wb-codex-fields">
+            <label className="wb-field">Модель
+              <select data-testid="codex-model" value={codex.model} onChange={(e) => {
+                choose(modelChoice(catalog, { model: e.target.value, thinking: codex.thinking }));
+              }}>
+                {Object.keys(catalog.models).map((id) => <option key={id} value={id}>
+                  {id.replace(/^gpt-/, "GPT-").replace(/-([a-z])([a-z]+)$/, (_, first, rest) => ` ${first.toUpperCase()}${rest}`)}
+                </option>)}
+              </select>
+            </label>
+            <label className="wb-field">Уровень рассуждения
+              <select data-testid="codex-thinking" value={codex.thinking} onChange={(e) => choose({ model: codex.model, thinking: e.target.value })}>
+                {catalog.models[codex.model].map((level) => <option key={level} value={level}>{efforts[level] ?? level}</option>)}
+              </select>
+            </label>
+          </div>
+          <p className="wb-help">Для всех идей, исполнений и правок по этому брифу. Браузер запомнит выбор.</p>
+        </fieldset>
+      </details>}
+      <div className="brief-submit">
+        <button className="wb-primary" data-testid="submit-generation" disabled={!ready}>
+          Предложить {ideaCount} {ideaCount === 1 ? "идею" : ideaCount <= 4 ? "идеи" : "идей"} <span aria-hidden="true">→</span>
+        </button>
+        <small>Сначала идеи, затем вы выберете, какую воплотить</small>
+      </div>
     </form>
   </div>;
 }

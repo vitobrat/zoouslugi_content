@@ -73,7 +73,7 @@ server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await puppeteer.launch({ executablePath: fileURLToPath(new URL(relativePath, root)), headless: true,
-  args: ["--disable-dev-shm-usage", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : [])] });
+  args: ["--disable-dev-shm-usage", ...(process.getuid?.() === 0 || process.env.PI_TEST_NO_SANDBOX === "1" ? ["--no-sandbox"] : [])] });
 const t = (id) => `[data-testid="${id}"]`;
 const current = (page, id) => page.$eval(t(id), (el) => el.value);
 const open = async (route) => {
@@ -157,6 +157,8 @@ try {
   phase = "reject stale idea revision";
   page = await open(`/ideas/${idea.id}`);
   await ready(page, t("batch-note"));
+  await page.click(".wb-order label:has(input[data-count=\"2\"]) span");
+  assert.ok(await page.$eval(".wb-order input[data-count=\"2\"]", input => input.checked));
   await page.locator(t("batch-note")).fill("Сохранить замечание");
   const before = posts.length;
   behavior = "conflict";
@@ -166,6 +168,8 @@ try {
   assert.equal(await current(page, "batch-note"), "Сохранить замечание");
   assert.equal(posts.length, before + 1);
   assert.equal(posts.at(-1).expected_revision, 1);
+  assert.equal(posts.at(-1).creative_count, 2);
+  assert.ok(await page.$eval(".wb-order input[data-count=\"2\"]", input => input.checked));
   await page.close();
 
   phase = "uploads and login hints";
@@ -173,6 +177,10 @@ try {
   page = await newForm("Невалидные файлы");
   await page.waitForSelector(t("pi-login-hint"));
   await page.waitForSelector(t("codex-login-hint"));
+  assert.doesNotMatch(await page.$eval(t("runtime-notice"), el => el.textContent), /scripts\/|server-auth/);
+  runtime = { pi: "unknown", codex: "unknown" };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForSelector(t("runtime-notice"), { hidden: true });
   const uploadCount = posts.length;
   await page.$eval(t("source-files"), (input) => {
     const dt = new DataTransfer();
@@ -189,7 +197,7 @@ try {
   });
   await page.waitForSelector(t("continue-without-files"));
   assert.ok(await page.$eval(t("submit-generation"), (el) => el.disabled));
-  assert.equal(await page.$(".wb-files"), null);
+  assert.deepEqual(await page.$$eval(".wb-files bdi", nodes => nodes.map(node => node.textContent)), ["first.txt"]);
   await page.$eval(t("submit-generation"), (el) => el.form.requestSubmit());
   await page.$eval(t("source-files"), (input) => {
     const dt = new DataTransfer();
@@ -198,6 +206,11 @@ try {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await page.waitForFunction(() => document.querySelector("[role=alert]")?.textContent.includes("32 МиБ"));
+  assert.deepEqual(await page.$$eval(".wb-files bdi", nodes => nodes.map(node => node.textContent)), ["first.txt"]);
+  await click(page, ".wb-files button");
+  assert.equal(await page.$(".wb-files"), null);
+  assert.match(await page.$eval(t("continue-without-files"), el => el.textContent), /без вложений/);
+  assert.ok(await page.$eval(t("submit-generation"), (el) => el.disabled));
   await issue(page, "continue-without-files");
   await ready(page, t("submit-generation"));
   assert.equal(posts.length, uploadCount);

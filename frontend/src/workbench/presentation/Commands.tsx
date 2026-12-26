@@ -4,6 +4,7 @@ import type { Mutation, Receipt } from "../domain/workbench";
 import { useIsMounted } from "./hooks";
 import { commandNames } from "./components/Common";
 import { paths } from "./paths";
+import { publicError } from "./publicError";
 
 function belongsTo(receipt: Receipt, owner: string) {
   const c = receipt.command;
@@ -32,10 +33,13 @@ export function useCommands(owner: string, after?: (receipt: Receipt) => void, r
   onRejected.current = restoreDraft;
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (!rejected) return;
-    onRejected.current?.(rejected);
-    alert.current?.scrollIntoView({ block: "center" });
+    if (rejected) onRejected.current?.(rejected);
   }, [rejected]);
+  useEffect(() => {
+    if (!notice || document.activeElement !== document.body) return;
+    alert.current?.focus({ preventScroll: true });
+    alert.current?.scrollIntoView({ block: "nearest" });
+  }, [notice, rejected]);
   const seen = useRef(new Set<string>());
   const entries = Object.values(pending).filter((entry) => belongsTo(entry.receipt, owner));
   useEffect(() => { void useWorkbench.getState().initialize(); }, []);
@@ -54,14 +58,19 @@ export function useCommands(owner: string, after?: (receipt: Receipt) => void, r
     locked: (kind: Mutation["kind"], target: string) => !initialized || Boolean(pending[`${kind}:${target}`] || busy[`${kind}:${target}`]),
     send: (command: Mutation) => useWorkbench.getState().send(owner, command).then(accepted),
     feedback: <>
-      {(journalError || notice) && <p ref={alert} className="wb-alert" role="alert">{journalError || notice}</p>}
+      {(journalError || notice) && <p ref={alert} tabIndex={-1} className="wb-alert" role="alert">
+        {publicError(journalError || notice)}
+      </p>}
+      {entries.filter((entry) => entry.sending).map(({ receipt }) => <p role="status" key={receipt.id} className="wb-loading">
+        {commandNames[receipt.command.kind]}: ждём подтверждения…
+      </p>)}
       {entries.filter((entry) => !entry.sending).map(({ receipt }) => <div key={receipt.id} className="wb-alert" data-testid="pending-command">
-        <strong>{commandNames[receipt.command.kind]}
+        <strong role="status">{commandNames[receipt.command.kind]}
           {receipt.command.kind === "batch" && ` (исполнений: ${receipt.command.creativeCount ?? 4})`}: нет подтверждения.</strong>
         {summary(receipt.command) && <details><summary>Что было отправлено</summary><p className="preserve-lines">{summary(receipt.command)}</p>
           {receipt.command.kind === "generate" && receipt.command.files.length > 0 && <p>Исходники: {receipt.command.files.map((file) => file.name).join(", ")}.</p>}
         </details>}
-        <p>Проверим, принято ли действие. При необходимости отправим тот же запрос с прежним номером.</p>
+        <p>Сначала проверим, принято ли действие. Повторим запрос, только если подтверждения нет.</p>
         <button className="wb-secondary" type="button" disabled={busy[receipt.key]} onClick={() => {
           void useWorkbench.getState().recover(receipt.key, true).then(accepted);
         }}>Проверить и повторить</button>

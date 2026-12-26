@@ -49,7 +49,7 @@ try {
   await a.bringToFront();
   await a.goto(`${origin}/#/generations/new`);
   await fill(a, "brief-input", "Проверка редакций");
-  await a.select("form select", "2");
+  await a.locator(`form label:has(input[data-count="2"]) span`).click();
   await click(a, "submit-generation");
   await a.waitForFunction(() => document.querySelectorAll("a[data-testid=idea-row]").length === 2
     && document.body.innerText.includes("Готово 2 из 2"));

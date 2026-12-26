@@ -16,6 +16,8 @@ RUN --mount=type=cache,target=/root/.npm --mount=type=bind,from=npm-cache,target
     if test -f /seed/use-registry; then npm ci --prefer-offline --maxsockets=6; \
     else npm ci --offline --cache /seed/frontend; fi
 COPY frontend/ ./
+COPY brand_assets/fonts/ /brand_assets/fonts/
+COPY brand_assets/logos/ /brand_assets/logos/
 RUN npm run build
 
 FROM node AS tools-base

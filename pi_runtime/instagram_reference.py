@@ -220,7 +220,7 @@ def cover_preview(pair: tuple[int, str | None]) -> dict | None:
         return None
 
 
-def read_article(url: str) -> dict:
+def _reader_page(url: str) -> dict:
     """Read article text via a fixed public reader; never connect to the target locally."""
     if not public_article(url):
         raise ValueError("Нужна публичная статья.")
@@ -236,6 +236,48 @@ def read_article(url: str) -> dict:
     final_url = page.get("finalUrl") or page["url"]
     if not public_article(final_url) or str(page.get("httpStatus", "200")) != "200":
         raise ValueError("Статья недоступна.")
+    return page
+
+
+def read_product(url: str, title: str, condition_sha: str = "") -> dict:
+    """Read only the leading service heading and its adjacent provider."""
+    if not re.fullmatch(r"https://zoouslugi\.com/services/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", url):
+        raise ValueError("Invalid service URL")
+    page = _reader_page(url)
+    if page.get("url") != url or page.get("finalUrl") not in (url, None):
+        raise ValueError("Service URL changed")
+    # Check before read_article drops short lines. Never search the tail for a match.
+    lines = [text.strip() for text in page["text"].splitlines() if text.strip()]
+    heading = page["title"].strip()
+    if not title or not (heading == title or heading.startswith((title + " в ", title + " в…", title + " | "))):
+        raise ValueError("Service title changed")
+    navigation = {"Лента", "Услуги", "Питомцы", "Специалисты", "Организации", "Журнал", "Войти", "Назад"}
+    start = 0
+    while start < min(12, len(lines)) and lines[start] in navigation and lines[start] != title:
+        start += 1
+    if lines[start:start + 1] != [title]:
+        raise ValueError("Missing leading service title")
+    index = start + (2 if lines[start + 1:start + 2] == [title] else 1)
+    provider = lines[index] if index < len(lines) else ""
+    if not re.fullmatch(r"в [А-ЯЁ][А-Яа-яЁё -]{1,60} от [а-яё -]{2,60} «[А-Яа-яЁёA-Za-z0-9 &-]{1,80}»", provider):
+        raise ValueError("Missing service provider")
+    if sum(map(str.isdigit, provider)) > 4 or not re.search(r"«[^»]*[А-Яа-яЁёA-Za-z]", provider):
+        raise ValueError("Invalid provider name")
+    product = {"source": url, "title": title, "provider": provider}
+    if condition_sha and index + 1 < len(lines):
+        # A first sentence must also occur on this exact catalog row.
+        first, stop, rest = lines[index + 1].partition(".")
+        if stop and (not rest or rest.startswith(" ")) and len(first) < 240:
+            sentence = first + stop
+            if hashlib.sha256(sentence.encode()).hexdigest() == condition_sha:
+                product["condition"] = sentence
+    return product
+
+
+def read_article(url: str) -> dict:
+    """Return the standard public article excerpt."""
+    page = _reader_page(url)
+    final_url = page.get("finalUrl") or page["url"]
     paragraphs = [line.strip() for line in (page.get("text") or "").splitlines() if len(line.strip()) >= 40]
     excerpt = "\n".join(paragraphs)[:10000]
     if len(excerpt) < 200:
@@ -353,7 +395,7 @@ def shared_view(group: Path, url: str, start: int, at: float | None) -> dict:
 if __name__ == "__main__":
     try:
         action, item, param, *extra = sys.argv[1:]
-        options = json.loads(extra[0]) if extra else {}
+        options = json.loads(extra[0]) if extra and action != "product_read" else {}
         if action in {"search", "compare", "web_search"}:
             result = search(item, "web" if action == "web_search" else param,
                             compare=action != "search", region=options.get("region", "auto"),
@@ -362,6 +404,8 @@ if __name__ == "__main__":
             name, page = profile_name(item), options.get("page", 1)
             result = shared_read(Path(os.environ["PI_IDEA_REFERENCE_GROUP"]), ("profile", name, page),
                                  lambda: profile(name, page))
+        elif action == "product_read":
+            result = read_product(item, param, *extra)
         elif action == "web_read":
             if group := os.environ.get("PI_IDEA_REFERENCE_GROUP"):
                 result = shared_read(Path(group), ("article", item), lambda: read_article(item))

@@ -57,13 +57,15 @@ export function CreativePage({ id }: { id: string }) {
       Повторить попытку</button>}
   </div>;
   return <div className="wb publication" data-testid="creative-page">
-    <Crumbs parent={item && { to: paths.idea(item.ideaId), label: "К идее" }} current="Креатив" />
+    <div className="publication-nav">
+      <Crumbs parent={item && { to: paths.idea(item.ideaId), label: "К идее" }} current="Креатив" />
+      {item && <div className="wb-actions"><span className="wb-help">{modeName(item.mode)} {numberLabel(item.slot)}</span>
+        <span role="status"><StatusChip value={item.status} /></span></div>}
+    </div>
     {commands.feedback}<ReadNotice error={error} waiting={!item} retry={refresh} />
     {item && <>
       <div className="wb-head">
         <div>
-          <div className="wb-actions"><span className="wb-help">{modeName(item.mode)} {numberLabel(item.slot)}</span>
-            <span role="status"><StatusChip value={item.status} /></span></div>
           <ExpandableTitle>{item.planningCount ? "Подготовка серии" : item.title || `Вариант ${item.slot}`}</ExpandableTitle>
         </div>
         <section className="wb-actions" aria-label="Действия с креативом">
@@ -72,7 +74,10 @@ export function CreativePage({ id }: { id: string }) {
             {item.favorite ? "★ Отмечен" : "☆ Отметить"}</button>
           {!item.planningCount && <button ref={renameButton} className="wb-link" data-testid="rename-creative" aria-expanded={rename} disabled={renamingLocked}
             onClick={() => { setTitle(item.title); setRename(!rename); }}>Переименовать</button>}
-          <button className="wb-link" onClick={() => chat.current?.focus()}>Чат</button>
+          <button className="wb-link" data-testid="jump-chat" onClick={() => {
+            chat.current?.focus({ preventScroll: true });
+            chat.current?.form?.scrollIntoView({ block: "end" });
+          }}>Чат</button>
         </section>
       </div>
       {rename && !item.planningCount && <form className="wb-panel wb-form" onKeyDown={(e) => { if (e.key === "Escape") closeRename(); }}
@@ -85,7 +90,7 @@ export function CreativePage({ id }: { id: string }) {
         <div className="wb-actions"><button className="wb-primary" data-testid="save-creative-title" disabled={renamingLocked || !title.trim()}>Сохранить</button>
           <button type="button" className="wb-link" onClick={closeRename}>Отмена</button></div>
       </form>}
-      {version ? <ResultGallery version={version} mode={item.mode} single={item.versions.length === 1}>
+      <ResultGallery version={version} mode={item.mode} count={item.versions.length} controls={version ? <>
         {failure}
         {item.versions.length > 1 && <div className="publication-versions">
           <div className="wb-version-list" role="group" aria-label="Выбрать версию для просмотра">
@@ -103,15 +108,18 @@ export function CreativePage({ id }: { id: string }) {
             {parent && `Версия ${version.number} создана на основе версии ${parent.number}.`}
           </p>
         </div>}
-      </ResultGallery> : <section role="status" className="wb-panel wb-result-empty">
+      </> : <section role="status" className="wb-panel wb-result-empty">
         <h2>{item.status === "failed" ? "Оригинал не готов" : "Готовим оригинал"}</h2>
         {failure || <p>Результат появится здесь. Уже можно отправить правку в чате.</p>}
-      </section>}
-      <CreativeChat creative={item} input={chat} current={current?.number} text={draft.text} locked={commands.locked("message", id)}
-        change={(text) => setDraft({ text, versionId: text.trim() ? draft.versionId ?? item.currentId ?? undefined : undefined })}
-        rebase={stale ? () => { setBrowsing(null); setDraft({ ...draft, versionId: item.currentId ?? undefined }); chat.current?.focus(); } : undefined}
-        send={() => void commands.send({ kind: "message", creativeId: id, text: draft.text.trim(),
-          expectedVersionId: draft.versionId ?? item.currentId ?? undefined })} />
+      </section>}>
+        <CreativeChat creative={item} input={chat} current={current?.number} text={draft.text} locked={commands.locked("message", id)}
+          draftNumber={item.versions.find((v) => v.id === draft.versionId)?.number}
+          viewing={history ? version.number : undefined}
+          change={(text) => setDraft({ text, versionId: text.trim() ? draft.versionId ?? item.currentId ?? undefined : undefined })}
+          rebase={stale ? () => { setBrowsing(null); setDraft({ ...draft, versionId: item.currentId ?? undefined }); chat.current?.focus(); } : undefined}
+          send={() => void commands.send({ kind: "message", creativeId: id, text: draft.text.trim(),
+            expectedVersionId: draft.versionId ?? item.currentId ?? undefined })} />
+      </ResultGallery>
       <div className="wb-tail" onKeyDown={(e) => { if (e.key === "Escape" && deleting) cancelDelete(); }}>
         <button ref={deleteButton} className="wb-danger" data-testid="delete-creative" disabled={deletingLocked}
           aria-expanded={deleting} onClick={() => setDeleting(!deleting)}>{item.planningCount ? "Отменить серию" : "Удалить креатив"}</button>

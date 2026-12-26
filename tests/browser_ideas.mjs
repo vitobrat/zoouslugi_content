@@ -31,7 +31,7 @@ async function exercise(browser, width) {
   const page = await browser.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(7500);
-  await page.setViewport({ width, height: width === 1440 ? 940 : 844 });
+  await page.setViewport({ width, height: width === 1366 ? 650 : width === 1440 ? 900 : 844 });
   let idea = {
     id: "one", slot: 1, generation_id: "g", revision: 1, status: "ready", title: "Утро в парке",
     description: "Друзья собираются на прогулку и выбирают место встречи.", steps, mode: "carousel",
@@ -82,6 +82,7 @@ async function exercise(browser, width) {
       const read = (s) => document.querySelector(s) && parseFloat(getComputedStyle(document.querySelector(s)).fontSize);
       const top = (s) => Math.round(document.querySelector(s)?.getBoundingClientRect().top + scrollY);
       return { overflow: document.documentElement.scrollWidth - innerWidth, title: read("h1"), row: top(".wb-row"),
+        choice: read(".idea-preview"), line: document.querySelector(".wb-description")?.clientWidth,
         copyY: top(".wb-steps p"), editY: top("[data-testid=edit-idea]"),
         description: read(".wb-description"), copy: read(".wb-steps p"), field: read("[data-testid=idea-step-input]") };
     });
@@ -95,7 +96,8 @@ async function exercise(browser, width) {
   await visible("[role=status]");
   load.resolve();
   await visible(t("idea-row"));
-  await shot("list");
+  const list = await shot("list");
+  if (width >= 1280) assert.ok(list.choice >= 32 && list.row < 260);
   await clean();
   assert.equal(await page.$$eval("[data-testid=idea-row]", (rows) => rows.length), 3);
   assert.ok((await page.$eval(t("idea-row"), (el) => el.innerText)).includes("Встречаемся"));
@@ -108,6 +110,10 @@ async function exercise(browser, width) {
   const toggle = "h1 + button[aria-expanded]";
   assert.equal(await page.$(toggle), null);
   assert.ok(first.copy >= 24.75 && first.description >= 24.75);
+  if (width >= 1280) {
+    assert.ok(first.copy >= 36 && first.description >= 32 && first.line >= width * .6);
+    assert.ok(first.copyY < 530);
+  }
   assert.ok(await page.$eval(".wb-description", (el) =>
     el.getBoundingClientRect().top < document.querySelector(".idea-actions").getBoundingClientRect().top));
   assert.equal(await page.$eval(".idea-copy", (el) => el.innerText), caption);
@@ -237,6 +243,7 @@ async function exercise(browser, width) {
     assert.equal(await page.$eval(".ui-size select", (el) => el.value), "larger");
     const zoom = await shot("larger");
     assert.ok(zoom.copy > mid.copy && zoom.description > mid.description);
+    if (width >= 1280) assert.ok(zoom.copy >= 44 && zoom.line >= first.line);
     await page.select(".ui-size select", previous);
   }
   if (width === 390) {
@@ -263,7 +270,7 @@ let browser;
 try {
   browser = await puppeteer.launch({ executablePath: resolve(relativePath), headless: true,
     args: ["--disable-dev-shm-usage", ...(process.getuid?.() === 0 || process.env.PI_TEST_NO_SANDBOX === "1" ? ["--no-sandbox"] : [])] });
-  for (const width of [390, 1440, 320]) await exercise(browser, width);
+  for (const width of [1366, 390, 1440, 320]) await exercise(browser, width);
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

@@ -47,22 +47,26 @@ export function NewGeneration() {
   });
   const locked = commands.locked("generate", "new");
   const ready = codex && !locked && !problem && !selection.error;
-  return <div className="wb wb-narrow brief"><Crumbs current="Новая генерация" />
-    <h1>Новая генерация</h1>
+  return <div className="wb brief">
+    <div className="brief-heading"><Crumbs current="Новая генерация" />
+      <h1>Новая генерация</h1></div>
     <RuntimeNotice />
     {commands.feedback}
-    <form className="wb-panel wb-form" onSubmit={(event) => {
+    <form className="brief-layout" onSubmit={(event) => {
       event.preventDefault();
       if (ready && codex) void commands.send({ kind: "generate", mode, text: text.trim(), files: selection.files, ideaCount, planStyles, codex });
     }}>
-      <label className="wb-field">Бриф
-        <textarea data-testid="brief-input" rows={4} required value={text} disabled={locked}
-          aria-invalid={Boolean(text && problem)} aria-describedby={text && problem ? "brief-problem" : undefined}
-          placeholder="О чём рассказать, кому и с какой целью?"
-          onChange={(e) => setText(e.target.value)} />
-      </label>
-      {text && problem && <p id="brief-problem" role="alert" className="wb-alert">{problem}</p>}
-      <BriefFiles selection={selection} change={setSelection} disabled={locked} />
+      <div className="wb-panel wb-form brief-content">
+        <label className="wb-field">Бриф
+          <textarea data-testid="brief-input" rows={4} required value={text} disabled={locked}
+            aria-invalid={Boolean(text && problem)} aria-describedby={text && problem ? "brief-problem" : undefined}
+            placeholder="О чём, для кого и зачем?"
+            onChange={(e) => setText(e.target.value)} />
+        </label>
+        {text && problem && <p id="brief-problem" role="alert" className="wb-alert">{problem}</p>}
+        <BriefFiles selection={selection} change={setSelection} disabled={locked} />
+      </div>
+      <div className="wb-panel wb-form brief-settings">
       <div className="brief-options">
         <fieldset className="wb-formats" disabled={locked}><legend>Формат</legend>
           <div className="format-options">{(["carousel", "video"] as const).map((value) => <label key={value}>
@@ -74,7 +78,7 @@ export function NewGeneration() {
       </div>
       <label className="brief-styles"><input type="checkbox" checked={planStyles} disabled={locked}
         onChange={(e) => setPlanStyles(e.target.checked)} />
-        Разные стили для исполнений одной идеи</label>
+        Разные стили для исполнений одной&nbsp;идеи</label>
       {error ? <div role="alert" className="wb-alert">Не удалось загрузить список моделей.
         {" "}<button type="button" className="wb-link" onClick={refresh}>Обновить</button>
       </div> : !catalog && <p className="wb-loading" role="status">Загружаем модели…</p>}
@@ -104,6 +108,7 @@ export function NewGeneration() {
       <button className="wb-primary brief-submit" data-testid="submit-generation" disabled={!ready}>
         Предложить {ideaCount} {ideaCount === 1 ? "идею" : ideaCount <= 4 ? "идеи" : "идей"} <span aria-hidden="true">→</span>
       </button>
+      </div>
     </form>
   </div>;
 }

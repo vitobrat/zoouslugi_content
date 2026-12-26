@@ -41,7 +41,7 @@ async function check(width) {
       { id: "3", status: "ready", role: "assistant", text: "План генерации: image_generate" },
       { id: "4", status: "ready", role: "tool", text: "Технический отчёт" },
     ] };
-  await page.setViewport({ width, height: width === 1440 ? 940 : 844 });
+  await page.setViewport({ width, height: width === 1366 ? 650 : width === 1440 ? 900 : 844 });
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.setRequestInterception(true);
   let release;
@@ -120,6 +120,10 @@ async function check(width) {
     assert.equal(await page.$(titleToggle), null);
     assert.ok(metrics.width <= width + 1);
     assert.ok(metrics.visualTop < 620, "Preview pushed below the fold");
+    if (width >= 1280) {
+      assert.ok(metrics.visualTop <= 220, JSON.stringify(metrics));
+      assert.ok(parseFloat(metrics.caption) >= 32 && parseFloat(metrics.editor) >= 32);
+    }
     assert.ok(await sameRow(), "The download and version should share one row");
     for (const prop of ["caption", "chat", "editor"]) assert.ok(parseFloat(metrics[prop]) >= 24.75);
     assert.doesNotMatch(await page.content(), /image_generate|Технический отчёт/u);
@@ -171,7 +175,16 @@ async function check(width) {
     if (gate) await snap("rename-ready");
     await page.keyboard.press("Escape");
     await page.waitForSelector(`${t("rename-creative")}:focus`);
-    await page.focus(t("chat-input"));
+    await page.click(t("jump-chat"));
+    await page.waitForSelector(`${t("chat-input")}:focus`);
+    if (width >= 1280) {
+      assert.ok(await page.evaluate(() => {
+        const preview = document.querySelector(".wb-stage").getBoundingClientRect();
+        const form = document.activeElement.form.getBoundingClientRect();
+        return preview.top >= 0 && preview.bottom <= innerHeight && form.left > preview.right &&
+          form.top >= 0 && form.bottom <= innerHeight;
+      }), "Chat and the current preview must fit together");
+    }
     await page.keyboard.sendCharacter(draft);
     await snap("draft");
     await page.keyboard.down("Control");
@@ -197,6 +210,7 @@ async function check(width) {
     await page.goBack();
     await page.waitForSelector(`${t("rebase-draft")}:enabled`);
     assert.equal(await page.$eval(t("chat-input"), (el) => el.value), draft);
+    assert.match(await page.$eval(t("chat-input"), (el) => el.labels[0].innerText), /Черновик к версии 2/u);
     await page.$eval(t("rebase-draft"), (el) => el.scrollIntoView({ block: "center" }));
     await snap("conflict");
     await page.$eval(t("chat-input"), (el) => el.form.requestSubmit());
@@ -269,5 +283,5 @@ async function check(width) {
   } finally { conflict.resolve(); await page.close(); }
 }
 try {
-  for (const width of [390, 1440, 320]) await check(width);
+  for (const width of [1366, 390, 1440, 320]) await check(width);
 } finally { await browser.close(); }

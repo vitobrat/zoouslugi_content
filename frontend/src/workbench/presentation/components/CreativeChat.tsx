@@ -5,6 +5,8 @@ import { conversation } from "../conversation";
 interface Props {
   creative: Creative;
   current?: number;
+  viewing?: number;
+  draftNumber?: number;
   input: Ref<HTMLTextAreaElement>;
   text: string;
   locked: boolean;
@@ -14,7 +16,7 @@ interface Props {
 }
 
 /** Keeps the conversation available while the original is being prepared. */
-export function CreativeChat({ creative, input, current, text, locked, change, send, rebase }: Props) {
+export function CreativeChat({ creative, input, current, viewing, draftNumber, text, locked, change, send, rebase }: Props) {
   const messages = conversation(creative.messages);
   const ready = !locked && !rebase && Boolean(text.trim());
   return <section className="wb-panel wb-chat" data-testid="creative-chat">
@@ -28,7 +30,9 @@ export function CreativeChat({ creative, input, current, text, locked, change, s
         <p className="preserve-lines">{m.text}</p></li>;
     })}</ol>
     <form className="wb-form" onSubmit={(e) => { e.preventDefault(); if (ready) send(); }}>
-      <label className="wb-field">Вопрос или правка{current && ` к версии ${current}`}
+      {viewing && <p className="wb-help">Открыта версия {viewing}. Чат относится к версии {current}.</p>}
+      <label className="wb-field">{rebase ? draftNumber ? `Черновик к версии ${draftNumber}` : "Черновик к прежней версии"
+        : current ? `Вопрос или правка к версии ${current}` : "Вопрос или правка"}
         <textarea ref={input} rows={2} placeholder="Что изменить или уточнить?" aria-describedby="chat-help"
           required data-testid="chat-input" value={text} readOnly={locked} onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {

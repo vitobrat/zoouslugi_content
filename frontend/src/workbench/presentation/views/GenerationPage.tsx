@@ -13,11 +13,17 @@ export function GenerationPage({ id }: { id: string }) {
   return <div className="wb idea-list" data-testid="generation-page"><Crumbs current="Идеи по брифу" />
     <ReadNotice error={error} waiting={!item} retry={refresh} />
     {item && <>
-      <div className="wb-head"><div><p className="eyebrow">{modeName(item.mode)}</p>
-        <h1>Идеи по брифу</h1></div><StatusChip value={item.status} /></div>
-      {item.ideas.length ? <section className="wb-panel"><div className="wb-section-head"><h2>Выберите идею</h2>
-        <span className="wb-counter" data-testid="ideas-progress" role="status">Готово {ready} из {item.ideaCount}</span></div>
-        <div className="wb-meter" aria-hidden="true"><i style={{ width: `${100 * ready / item.ideaCount}%` }} /></div>
+      <div className="wb-head">
+        <h1>Идеи по брифу</h1>
+        <div className="wb-actions">
+          <span>{modeName(item.mode)}</span>
+          {item.status !== "ready" && <StatusChip value={item.status} />}
+          {item.ideas.length > 0 && <span className="wb-counter" data-testid="ideas-progress" role="status">
+            Готово {ready} из {item.ideaCount}</span>}
+        </div>
+      </div>
+      {item.ideas.length ? <section className="wb-panel" aria-label="Выберите идею">
+        {ready < item.ideaCount && <div className="wb-meter" aria-hidden="true"><i style={{ width: `${100 * ready / item.ideaCount}%` }} /></div>}
         <div className="wb-list">{item.ideas.map((idea) => {
           const preview = ideaPreview(idea, item.mode);
           return <Link className="wb-row" to={paths.idea(idea.id)} key={idea.id}
@@ -27,7 +33,8 @@ export function GenerationPage({ id }: { id: string }) {
             {preview && <span className="idea-preview">{preview}</span>}
             {idea.status === "failed" && <small>{publicError(idea.error)} Открыть и повторить</small>}
           </div>
-          <StatusChip value={idea.status} /><span className="wb-arrow" aria-hidden="true">→</span>
+          {(item.status !== "ready" || idea.status !== "ready") && <StatusChip value={idea.status} />}
+          <span className="wb-arrow" aria-hidden="true">→</span>
           </Link>;
         })}</div>
         {item.ideas.length < item.ideaCount && !item.ideas.some(i => i.planningCount) &&

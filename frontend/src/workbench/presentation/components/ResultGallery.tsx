@@ -89,21 +89,22 @@ function Media({ version, mode }: { version: Version; mode: Mode }) {
 }
 
 /** Reset media and clipboard state on selection without remounting the focused version control. */
-export function ResultGallery({ version, mode, single, children }: {
-  version: Version; mode: Mode; single: boolean; children: ReactNode;
+export function ResultGallery({ version, mode, count, controls, children }: {
+  version?: Version; mode: Mode; count: number; controls: ReactNode; children: ReactNode;
 }) {
-  return <section className="wb-panel wb-gallery" data-testid="result-gallery" data-version-id={version.id}>
-    <div className="wb-section-head">
-      {single ? <h2 data-testid="version-tab" data-id={version.id} data-number={version.number} data-current="true"
+  return <section className={version ? "wb-panel wb-gallery" : "wb-waiting"}
+    data-testid={version ? "result-gallery" : undefined} data-version-id={version?.id}>
+    {version && <div className="wb-section-head">
+      {count === 1 ? <h2 data-testid="version-tab" data-id={version.id} data-number={version.number} data-current="true"
         data-original="true">Версия {version.number}<span className="visually-hidden"> · Оригинал</span></h2>
-        : <h2>Версия {version.number}</h2>}
-      <Download file={version.download(mode)} mode={mode} /></div>
-    <div className="wb-result-body">
-      <Media key={version.id} version={version} mode={mode} />
-      <div>
-        {children}
-        <Caption key={version.id} text={version.description} mode={mode} />
-      </div>
+        : <h2>Версия {version.number} из {count}</h2>}
+      <Download file={version.download(mode)} mode={mode} />
+    </div>}
+    {version && <div className="publication-media"><Media key={version.id} version={version} mode={mode} /></div>}
+    <div className="publication-content">
+      {controls}
+      {version && <Caption key={version.id} text={version.description} mode={mode} />}
+      {children}
     </div>
   </section>;
 }

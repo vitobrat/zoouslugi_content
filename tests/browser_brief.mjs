@@ -67,7 +67,9 @@ try {
   const names = () => page.$$eval(".wb-files bdi", nodes => nodes.map(n => n.textContent));
   const count = n => `input[data-count="${n}"]`;
   async function replaceBrief(text) {
+    await page.waitForSelector(`${field}:enabled`);
     await page.focus(field);
+    assert.ok(await active(field));
     await page.keyboard.down("Control");
     await page.keyboard.press("a");
     await page.keyboard.up("Control");
@@ -92,8 +94,9 @@ try {
   assert.ok(await checked(count(10)));
   assert.ok(await checked(t("mode-carousel")));
   assert.equal(await page.$eval(t("model-settings"), el => el.open), false);
-  for (const width of [1440, 390, 320]) {
-    await page.setViewport({ width, height: width === 1440 ? 940 : 844 });
+  for (const [width, height] of [[1280, 640], [1366, 680], [1440, 900], [390, 844], [320, 844]]) {
+    await page.setViewport({ width, height });
+    await page.evaluate(() => scrollTo(0, 0));
     await page.evaluate(() => document.fonts.ready);
     const positions = await page.evaluate(() => ["brief-input", "submit-generation"].map(id =>
       Math.round(document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect().top + scrollY)));
@@ -103,7 +106,20 @@ try {
       return { width, height, top };
     }));
     assert.ok(targets.every(el => el.width >= 44 && el.height >= 44));
-    assert.equal(new Set(targets.map(el => el.top)).size, width === 1440 ? 1 : 2);
+    assert.equal(new Set(targets.map(el => el.top)).size, 2);
+    const layout = await page.evaluate(() => {
+      const field = document.querySelector("[data-testid=brief-input]");
+      const submit = document.querySelector("[data-testid=submit-generation]");
+      const box = field.getBoundingClientRect();
+      const button = submit.getBoundingClientRect();
+      return { font: parseFloat(getComputedStyle(field).fontSize), side: button.left > box.right,
+        bottom: button.bottom, width: document.querySelector("form").clientWidth };
+    });
+    assert.equal(layout.side, width >= 960);
+    if (width >= 960) {
+      assert.ok(layout.width >= width * .92 && layout.font >= 32, JSON.stringify(layout));
+      assert.ok(layout.bottom <= height, JSON.stringify(layout));
+    }
     await shot(`brief-${width}`);
   }
   await page.focus(t("mode-carousel"));

@@ -1,5 +1,4 @@
 .wb { color: var(--ink); display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; overflow-wrap: anywhere; }
-.wb-narrow { max-width: 54rem; margin-inline: auto; }
 .wb-head, .wb-section-head, .wb-actions, .wb-chat-send, .wb-slide-nav, .wb-tile-actions {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .wb-head, .wb-chat-send { justify-content: space-between; }
@@ -134,6 +133,18 @@
 .wb-thread small { color: var(--sub); }
 .wb-thread p { margin-top: 5px; font-size: var(--text-reading); line-height: 1.5; }
 .wb-chat-send small { flex: 1 1 200px; }
+@media (min-width: 960px) {
+  .wb { gap: 14px; }
+  .wb.library { padding-top: 12px; gap: 20px; }
+  .wb-panel, .wb-brief { padding: 20px; }
+  .wb-row { gap: 20px; padding-block: 16px; }
+  .wb-row-body strong { line-height: 1.25; }
+  .library .wb-row-body strong { font-size: 1.875rem; }
+  .wb-index { width: 54px; height: 54px; color: var(--green); background: var(--accent); border: none; }
+  .wb-row:is(:hover, :focus-visible) .wb-arrow { color: var(--green); }
+  .wb-primary, .wb-secondary, .wb-download { min-height: 52px; }
+  .wb-primary:disabled { background: #dfe6e0; color: #48554a; opacity: 1; }
+}
 @media (max-width: 960px) {
   .wb-result-body { grid-template-columns: minmax(0, 1fr); }
 }

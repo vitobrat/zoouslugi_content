@@ -1,4 +1,6 @@
 .brief.wb { gap: 12px; }
+.brief-heading { display: grid; gap: 12px; }
+.brief-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .brief .wb-form { grid-template-columns: minmax(0, 1fr); gap: 12px; container-type: inline-size; }
 .brief-options { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .brief .wb-field textarea { min-height: 7rem; }
@@ -12,9 +14,6 @@
 .brief-four { max-width: 16rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @container (min-width: 500px) {
   .brief-ten { grid-template-columns: repeat(10, minmax(0, 1fr)); }
-}
-@container (min-width: 780px) {
-  .brief-options { grid-template-columns: minmax(0, 1fr) minmax(500px, 2fr); gap: 20px; }
 }
 .brief-count label, .brief-picker { position: relative; }
 .brief-count input, .brief-picker input {
@@ -51,11 +50,28 @@
 .brief .wb-codex { min-width: 0; padding: 0 12px; }
 .brief .wb-codex summary, .wb-alert summary { padding-block: 10px; min-height: 44px; cursor: pointer; }
 .brief .wb-codex fieldset { padding-bottom: 12px; }
-.brief-submit { justify-self: start; }
+.brief-submit { width: 100%; }
+@media (min-width: 960px) {
+  .brief-heading { display: flex; align-items: center; gap: 24px; }
+  .brief-heading [aria-current] { display: none; }
+  .brief-heading a::after { content: ""; width: 9px; height: 9px; border: solid var(--sub); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-left: 18px; }
+  .brief-layout { grid-template-columns: minmax(0, 1fr) min(42%, 480px); gap: 24px; }
+  .brief-content { align-self: stretch; grid-template-rows: 1fr; }
+  .brief-content > .wb-field { grid-template-rows: auto 1fr; }
+  .brief .wb-field textarea { min-height: clamp(8em, 43vh, 12em); line-height: 1.35; }
+  .brief-settings { align-self: start; }
+  .brief-picker { min-height: 64px; }
+  .brief-count span { min-height: 50px; }
+  .brief-styles { font-size: var(--text-label); line-height: 1.3; }
+  .brief-settings legend { line-height: 1.3; }
+  .brief-submit { font-size: 1.625rem; }
+  .brief-styles input { width: 24px; height: 24px; }
+  .brief .wb-codex summary { font-size: var(--text-label); }
+}
 @media (max-width: 600px) {
   .brief .wb-form { padding: 12px; gap: 8px; }
   .brief .wb-field textarea { height: 7.5rem; }
-  .brief-submit { width: 100%; }
+  .brief-layout { gap: 8px; }
 }
 @media (forced-colors: active) {
   .brief-count input:checked + span, .brief .format-options input:checked + span {

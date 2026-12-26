@@ -1,5 +1,6 @@
 .publication .wb-head { align-items: center; }
-.publication .wb-head .wb-help { margin-top: 0; }
+.publication-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.publication-nav .wb-help { margin-top: 0; }
 .publication .wb-gallery .wb-alert { margin-bottom: 12px; }
 .publication .wb-head h1 { margin-top: 4px; font-size: clamp(1.75rem, 3vw, 2.25rem); }
 .publication .wb-actions { gap: 8px 16px; }
@@ -14,8 +15,11 @@
 .publication .wb-version:hover, .publication .wb-version[aria-pressed="true"] { border-color: var(--green); }
 .publication .wb-version[aria-pressed="true"] { background: var(--accent); box-shadow: none; }
 .publication .wb-section-head, .publication .wb-caption .wb-actions { justify-content: space-between; }
-.publication .wb-result-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
-.publication .wb-result-body > * { min-width: 0; }
+.publication .wb-gallery { display: grid; grid-template-columns: minmax(0, 1fr); }
+.publication-media, .publication-content { min-width: 0; }
+.publication-media { margin-bottom: 16px; }
+.publication-content .wb-chat { margin-top: 20px; }
+.wb-gallery .wb-chat { padding: 20px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 .publication .wb-stage { display: grid; place-items: center; border-radius: 12px; background: var(--wash); }
 .publication .wb-stage a, .publication .wb-stage img { display: block; width: 100%; }
 .publication .wb-stage img { object-fit: contain; max-height: 60vh; border-radius: 12px; }
@@ -44,6 +48,7 @@
 .publication .wb-author { background: var(--wash); }
 .publication .wb-thread li > div, .publication .wb-chat-send { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
 .publication .wb-chat-send { justify-content: space-between; align-items: center; }
+.publication .wb-chat form { scroll-margin-block-end: 20px; }
 .publication .wb-chat .wb-alert button { display: block; text-align: left; }
 .publication .wb-thread strong, .publication .wb-chat small { font-size: var(--text-label); }
 .publication .wb-caption p, .publication .wb-thread p, .publication .wb-field textarea,
@@ -57,8 +62,18 @@
 .publication-tile .wb-thumb { aspect-ratio: auto; height: 15rem; background: var(--wash); grid-template-rows: minmax(0, 1fr); }
 .publication-tile .wb-thumb img, .publication-tile .wb-thumb video { object-fit: contain; min-height: 0; }
 .publication-tile .wb-tile-actions { justify-content: space-between; }
-@media (max-width: 900px) {
-  .publication .wb-result-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (min-width: 960px) {
+  .publication.wb { gap: 10px; }
+  .publication .wb-head h1 { font-size: 2.75rem; margin-top: 0; }
+  .publication .wb-caption p, .publication .wb-thread p { line-height: 1.4; }
+  .publication .wb-gallery { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); column-gap: 24px; }
+  .publication-media { grid-area: 1 / 1 / 3; align-self: start; position: sticky; top: 12px; margin: 0; }
+  .publication .wb-stage img, .publication .wb-video { max-height: clamp(280px, 100vh - 230px, 72vh); }
+  .publication .wb-strip button { flex-basis: 68px; height: 85px; }
+  .publication-tile.wb-tile h3 { font-size: var(--text-title); }
+}
+@media (min-width: 960px) and (max-height: 510px) {
+  .publication-media { position: static; }
 }
 @media (max-width: 600px) {
   .wb.publication { gap: 12px; }

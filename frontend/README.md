@@ -6,7 +6,7 @@
 
 | Адрес | Экран |
 |---|---|
-| `#/` | Все генерации, создание и переход к предыдущим работам |
+| `#/` | Все генерации, поиск по брифам и создание |
 | `#/generations/new` | Формат, бриф и необязательные исходники |
 | `#/generations/:id` | Бриф и обновляемый список идей |
 | `#/ideas/:id` | Сценарий, редактура, переработка, заказ и просмотр четвёрок |
@@ -46,6 +46,6 @@
 | Проверить версию и файлы | `version-tab` (`data-number`, `data-current`, `data-original`), `result-gallery` (`data-version-id`), `slide-thumb`, `slide-image`, `slide-position`, `next-slide`, `result-video`, `version-description`, `download`, `restore-original` |
 | Проверить очередь | `chat-input`, `send-message`, `chat-message` (`data-id`, `data-status`) |
 | Восстановить неподтверждённый запрос | `pending-command` → кнопка «Проверить и повторить» |
-| Открыть старый файл | `legacy-requests` → `#history`, `#result`, `#links a` |
+| Открыть старый файл | Прямой адрес `#/requests` → `#history`, `#result`, `#links a` |
 
 Например: `getByTestId("creative-tile").filter({has: ...})` или `[data-testid="creative-tile"][data-id="…"]`; внутри плитки есть свои `favorite` и `download`. Для файлов конкретной версии ограничьте поиск контейнером `result-gallery`. Удаление запрашивает подтверждение в браузерном диалоге.

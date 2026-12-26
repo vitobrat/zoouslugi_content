@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import logo from "../../../../brand_assets/logos/LogoZoouslugi.svg";
 import { paths } from "../../workbench/presentation/paths";
 
@@ -54,8 +54,6 @@ export function Layout() {
           <img src={logo} alt="ЗооУслуги" width="136" height="21" />
           <span>Контент-студия</span>
         </Link>
-        <NavLink to={paths.archive} className="archive-link" data-testid="legacy-requests"
-          aria-label="Архив · Предыдущие работы">Архив</NavLink>
         <label className="ui-size"><span>Размер текста</span>
           <select value={size} onChange={(event) => setSize(event.target.value)}>
             <option value="normal">Обычный</option>

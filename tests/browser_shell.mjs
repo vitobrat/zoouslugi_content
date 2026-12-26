@@ -197,7 +197,11 @@ async function run(width) {
       }
       await page.select(".ui-size select", "normal");
     }
-    await page.click(openArchive);
+    if (before) await page.click(openArchive);
+    else {
+      assert.equal(await page.$("header a[href=\"#/requests\"]"), null);
+      await page.goto("http://127.0.0.1/#/requests");
+    }
     await page.waitForSelector("#caption");
     await page.evaluate(() => Promise.all(Array.from(document.images, (img) => {
       img.loading = "eager";

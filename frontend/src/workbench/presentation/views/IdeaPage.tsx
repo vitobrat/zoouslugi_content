@@ -121,12 +121,14 @@ export function IdeaPage({ id }: { id: string }) {
     deleteButton.current?.focus();
   }
   return <div className="wb idea-page" data-testid="idea-page">
-    <Crumbs parent={idea && { to: paths.generation(idea.generationId), label: "Идеи по брифу" }} current="Идея" />
+    <div className="idea-navigation">
+      <Crumbs parent={idea && { to: paths.generation(idea.generationId), label: "Идеи по брифу" }} current="Идея" />
+      {idea && <div className="wb-actions"><span className="wb-help">{modeName(idea.mode)} · Идея {numberLabel(idea.slot)}</span>
+        <span role="status"><StatusChip value={idea.status} /></span></div>}
+    </div>
     {commands.feedback}<ReadNotice error={error} waiting={!idea} retry={refresh} />
     {idea && <>
       <div className="wb-head"><div>
-        <div className="wb-actions"><span className="wb-help">{modeName(idea.mode)} · Идея {numberLabel(idea.slot)}</span>
-          <span role="status"><StatusChip value={idea.status} /></span></div>
         <ExpandableTitle>{ideaHeading(idea)}</ExpandableTitle></div></div>
       {idea.status === "failed" && <div className="wb-actions">
         <p className="wb-alert" role="alert">{idea.error ? publicError(idea.error) : "Не удалось подготовить идею."}</p>
@@ -172,7 +174,7 @@ export function IdeaPage({ id }: { id: string }) {
           e.preventDefault();
           if (!blocked) void commands.send({ kind: "batch", ideaId: id, note: note.trim(), expectedRevision: idea.revision, creativeCount });
         }}>
-          <h2 tabIndex={-1} ref={order}>{idea.batches.length ? "Новая серия" : "Создать по сценарию"}</h2>
+          <h2 tabIndex={-1} ref={order}>{idea.batches.length ? "Новая серия" : "Создать серию"}</h2>
           <CountSelector label={idea.mode === "video" ? "Количество роликов" : "Количество каруселей"} maximum={4}
             value={creativeCount} disabled={batchLocked} onChange={setCreativeCount} />
           <label className="wb-field">Что учесть при создании?<textarea data-testid="batch-note" rows={2} placeholder="Необязательно"

@@ -156,8 +156,15 @@ export default function referenceTool(pi: ExtensionAPI) {
         }
         if (board.status !== "committed") return note("Не удалось подтвердить замысел.");
         committed = true;
-        return note("Замысел принят. Сохрани этот ход, поставь сцены, проверь связь сюжета и цели, сдай итоговый JSON.",
-          {...board, difference});
+        const message = "Замысел принят. Сохрани этот ход, поставь сцены, проверь связь сюжета и цели, сдай итоговый JSON.";
+        const take = purpose === "advertising"
+          ? "\nПредставь поворотный кадр без слов в рекламе совсем другой услуги. " +
+            "Хватило бы сменить надписи или реквизит? Тогда сохрани замысел, но найди для героя действие, " +
+            "по которому видно, что именно он выбрал и почему. Что пришлось бы переснять? " +
+            "Шутка в стороне от выбора не считается. Если действие уже точное, оставь его. " +
+            "Саму проверку не пересказывай."
+          : "";
+        return note(message + take, {...board, difference});
       }
       if (group && selected) return note("Выбор подтверждён. Теперь вызови concept.");
       if (group && action === "inspect" && (!shortlist.has(input) || !args.question?.trim())) {

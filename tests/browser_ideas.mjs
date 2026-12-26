@@ -112,7 +112,9 @@ async function exercise(browser, width) {
     el.getBoundingClientRect().top < document.querySelector(".idea-actions").getBoundingClientRect().top));
   assert.equal(await page.$eval(".idea-copy", (el) => el.innerText), caption);
   assert.deepEqual(await page.$$eval(".wb-reference a", (links) => links.map((a) => a.href)), [source.source, "https://example.org/2"]);
+  await visible(`${t("edit-idea")}:enabled`);
   await page.focus(t("edit-idea"));
+  await focusIs(t("edit-idea"));
   await page.keyboard.press("Enter");
   await focusIs(t("idea-title-input"));
   const editor = await shot("editor");

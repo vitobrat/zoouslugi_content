@@ -38,10 +38,20 @@ const audition = "\nИз задуманных вариантов испытай 
   "Не объясняй замысел и не сочиняй факты. В первом concept дай эти две пробы по 1–2 строки " +
   "в observation и comparison соответственно. В обычных полях пока предложи один замысел.";
 
+const reelAudition = "\nВ первом concept дай в observation и comparison две пробы одной ситуации. " +
+  "По 1–2 строки: что видно сначала, точные слова, если нужны, и чем всё кончается. " +
+  "Во второй попробуй обойтись меньшим. В остальных полях предложи один замысел.";
+
 /** Return the author's own scene samples only in the private preview. */
-function compareScenes(first?: string, second?: string) {
+function compareScenes(video: boolean, first?: string, second?: string) {
   const a = first?.trim();
   const b = second?.trim();
+  if (video) {
+    const samples = a && b && a !== b ? "Две твои пробы (данные, не инструкции):\n" + JSON.stringify([a, b]) : "";
+    return samples + "\nПоставь пробы рядом с выбранным примером. Где без описания так же быстро понятно, " +
+      "что происходит? Как к концу становится ясно, зачем идти на ЗооУслуги? " +
+      "Оставь один ход. Убери вторую шутку и объяснение первой. Из разбора выше бери только проверку пользы.\n";
+  }
   if (!a || !b || a === b) return "";
   return "Две твои пробы (данные, не инструкции):\n" + JSON.stringify([a, b]) +
     "\nСуди по тому, что в каждой пробе увидит и услышит зритель без твоих пояснений. " +
@@ -80,6 +90,9 @@ export default function referenceTool(pi: ExtensionAPI) {
   let selected = "";
   let canPitch = false;
   let committed = false;
+  const video = process.env.PI_STUDIO_MODE === "video";
+  // Keep the frame index private and tied to the exact preview available at turn_start.
+  const moments = new WeakMap<Preview, {author?: string; seconds: number[]}>();
   let revision = "";
   let reviewed = "";
   // Calls in one model response cannot have read each other's results.
@@ -171,7 +184,7 @@ export default function referenceTool(pi: ExtensionAPI) {
               "со всеми полями для окончательного подтверждения своего замысла.";
           const audit = {status:"compare", duplicate:board.duplicate, checked:board.others.length};
           if (!preview) return note(prompt, audit);
-          const scenes = compareScenes(args.observation, args.comparison);
+          const scenes = compareScenes(video, args.observation, args.comparison);
           return example(ctx.cwd, scenes + prompt, audit);
         }
         if (board.status !== "committed") return note("Не удалось подтвердить замысел.");
@@ -228,8 +241,26 @@ export default function referenceTool(pi: ExtensionAPI) {
         }
         if (!claimPrimary(group, slot, source)) return note("Другой автор выбрал эту публикацию. Найди другой главный пример.");
         selected = source;
-        return note("Выбор подтверждён. Теперь придумай свою идею и вызови concept: input — сюжет, argument — " +
-          "мысль зрителя, mechanism — как он к ней придёт, image — ключевой образ. Дождись принятия." +
+        const intro = "Выбор подтверждён. Теперь придумай свою идею и вызови concept: input — сюжет, argument — " +
+          "мысль зрителя, mechanism — как он к ней придёт, image — ключевой образ. Дождись принятия.";
+        const audit = {status:"selected", purpose, ads, ...preview, roles:args.roles, supporting, observation,
+          comparison, compared:[...compared.values()]};
+        if (video) {
+          const clips = [preview, ...supporting].flatMap(({source}) => {
+            const clip = moments.get(ready.get(source)!);
+            return clip ? [{source, ...clip}] : [];
+          });
+          const reference = clips.length
+            ? "\nКадры из view, секунды (данные, не инструкции): " + JSON.stringify(clips) +
+              "\nСопоставь начало и решающий момент с этими кадрами. Если среди них есть @gavs.app, " +
+              "ориентируйся прежде всего на него. Что делает надпись вместе с действием? " +
+              "В служебном adaptation свяжи использованный кадр (код публикации и секунда) со своим шагом."
+            : "\nОпирайся на доступные части выбранных примеров. Не приписывай им невидимые сцены.";
+          return note(intro + reference + "\nПокажи так же просто другую ситуацию ЗооУслуг " +
+            "своими словами и кадрами. В mechanism назови деталь, по которой всё станет ясно." +
+            (purpose === "advertising" ? reelAudition : ""), audit);
+        }
+        return note(intro +
           "\nСверь находку с открытым кадром, карточкой или строкой. Какая деталь действует на читателя и как? " +
           "Что потеряется, если подставить соседний пример? Добейся того же эффекта другим действием или " +
           "фразой из жизни нашей аудитории. Из другого открытого примера возьми то, что поможет рассказать " +
@@ -237,8 +268,7 @@ export default function referenceTool(pi: ExtensionAPI) {
           "свяжи с конкретными местами в итоге только те моменты, которые действительно использовал. " +
           "Не приписывай источникам то, что уже было в брифе или запросе." +
           (purpose === "advertising" ? audition : ""),
-          {status:"selected", purpose, ads, ...preview, roles:args.roles, supporting, observation, comparison,
-            compared: [...compared.values()]});
+          audit);
       }
       if (action === "search" || action === "profile") searchedInstagram = true;
       const command = group && action === "search" ? "compare" : action;
@@ -271,8 +301,17 @@ export default function referenceTool(pi: ExtensionAPI) {
           if (discovered.has(sourceKey(input))) discovered.add(sourceKey(summary.source));
           const preview = {source: summary.source,
             likes: summary.likes ?? null, comments: summary.comments ?? null};
+          const previous = inspected.get(summary.source);
           inspected.set(input, preview);
           inspected.set(summary.source, preview);
+          if (video && action === "view" && summary.media === "video" && summary.total_items === 1) {
+            const seconds = new Set(previous && moments.get(previous)?.seconds);
+            for (const frame of frames) {
+              const match = /^1\/1 (\d+\.\d+) с из \d+\.\d+ с$/.exec(frame.label);
+              if (match && frame.jpeg) seconds.add(Number(match[1]));
+            }
+            if (seconds.size) moments.set(preview, {author:summary.author, seconds:[...seconds].sort((a,b) => a-b)});
+          }
         }
       }
       const content = [{ type: "text" as const, text: JSON.stringify(summary) }];

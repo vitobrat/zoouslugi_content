@@ -2,12 +2,28 @@
 
 import ipaddress
 import json
+import re
 import socket
 import subprocess
 import sys
+import unicodedata
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit
 from xml.etree import ElementTree
+
+
+def offline_only(url: str) -> bool:
+    """Keep the owner site and remote readers out of direct and nested URLs."""
+    for _ in range(5):
+        value = unicodedata.normalize("NFKC", url).lower().replace("。", ".")
+        value = re.sub(r"[\s\x00-\x1f\u00ad\u200b-\u200d\ufeff]", "", value)
+        if "zoouslugi.com" in value or "jina.ai" in value:
+            return True
+        decoded = unquote(value)
+        if decoded == value:
+            return False
+        url = decoded
+    return True
 
 
 def fetch(url: str) -> str:
@@ -16,7 +32,9 @@ def fetch(url: str) -> str:
         parts = urlsplit(url)
         if parts.scheme not in {"https", "http"} or not parts.hostname or parts.username is not None:
             raise ValueError("Нужен публичный HTTP(S) URL.")
-        host = parts.hostname.encode("idna").decode()
+        host = parts.hostname.encode("idna").decode().lower()
+        if offline_only(host.rstrip(".")) or offline_only(url) or re.search(r"[%\\\s]", host):
+            raise ValueError("Этот адрес доступен только в локальных материалах.")
         port = parts.port or (443 if parts.scheme == "https" else 80)
         ips = [ipaddress.ip_address(a[4][0]) for a in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
         if not ips or not all(ip.is_global and not ip.is_multicast for ip in ips):
@@ -52,7 +70,7 @@ class Links(HTMLParser):
             href = a.get("href") or ""
             if urlsplit(href).hostname in {"duckduckgo.com", "lite.duckduckgo.com"}:
                 href = parse_qs(urlsplit(href).query).get("uddg", [""])[0]
-            if href.startswith(("https://", "http://")):
+            if href.startswith(("https://", "http://")) and not offline_only(href):
                 self.current = {"title": "", "url": href}
 
     def handle_data(self, data):
@@ -78,8 +96,8 @@ def search(query: str) -> dict:
     rss = ElementTree.fromstring(fetch("https://www.bing.com/search?format=rss&" + q))
     if rss.tag != "rss":
         raise ValueError("Поисковики не вернули доступную выдачу.")
-    results = [{"title": item.findtext("title"), "url": item.findtext("link")}
-               for item in rss.findall("./channel/item") if item.findtext("link")]
+    results = [{"title": item.findtext("title"), "url": link}
+               for item in rss.findall("./channel/item") if (link := item.findtext("link")) and not offline_only(link)]
     return {"source": "Bing", "results": results[:10]}
 
 

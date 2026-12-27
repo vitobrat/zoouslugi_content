@@ -14,6 +14,12 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
+if __package__:
+    from .public_web import offline_only
+else:  # Pi runs this script with python -I.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from public_web import offline_only
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -46,7 +52,7 @@ def inspect(url: str, group: Path) -> dict:
     """Coalesce concurrent opens and stop on a site challenge across all slots."""
     addr = urlsplit(url)
     host = addr.hostname or ""
-    if (addr.scheme != "https" or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", host)
+    if (offline_only(url) or addr.scheme != "https" or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", host)
             or addr.netloc != host or re.search(r"[\s\\]", url) or len(url) > 2048):
         raise ValueError("Нужна публичная страница.")
     query = [(k, v) for k, v in parse_qsl(addr.query, keep_blank_values=True)

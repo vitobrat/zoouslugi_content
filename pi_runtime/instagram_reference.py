@@ -27,12 +27,20 @@ from lxml import html
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__:
+    from .public_web import offline_only
+else:  # The extension launches this file with python -I.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from public_web import offline_only
+
 LINK = re.compile(r"https://(?:www\.)?instagram\.com/(p|reel)/([A-Za-z0-9_-]{1,32})/?")
 
 
 def result_url(row: dict) -> str:
     """Unwrap Brave's public confirmation page without visiting the destination."""
     url = row["href"]
+    if offline_only(url):
+        return ""
     if re.fullmatch(r"/go/v1/[a-zA-Z0-9_-]{1,4096}", url):
         try:
             response = requests.get("https://search.brave.com" + url, allow_redirects=False, timeout=5)
@@ -46,7 +54,9 @@ def result_url(row: dict) -> str:
 
 
 def public_article(url: str) -> bool:
-    """Accept only public-looking HTTPS pages for the external text reader."""
+    """Keep public index leads separate from the local product archive."""
+    if offline_only(url):
+        return False
     addr = urlsplit(url)
     host = addr.hostname or ""
     return bool(addr.scheme == "https" and re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", host)
@@ -74,6 +84,9 @@ def engagement(post: Post) -> dict:
         "comments": count("comment_count"),
     }
     if media == "video":
+        duration = data.get("video_duration")
+        if type(duration) in (float, int) and 0 < duration <= 86400:
+            result["duration"] = duration
         result["views"] = None if hidden else count("view_count")
         result["plays"] = None if hidden else count("play_count")
     timestamp = count("taken_at")
@@ -191,6 +204,30 @@ def shared_read(group: Path, key: tuple, load) -> dict:
         return result
 
 
+def profile_hints(urls: list[str]) -> list[str]:
+    """Return possible profile inputs, never verified authors or viewed posts."""
+    reserved = {
+        "about", "accounts", "ads", "api", "challenge", "channels", "create", "developer", "direct",
+        "directory", "download", "emails", "explore", "help", "legal", "login", "oauth", "p", "popular", "privacy",
+        "reel", "reels", "share", "signup", "stories", "tags", "terms", "tv", "web",
+    }
+    hints = []
+    for url in urls:
+        path = url.partition("?")[0].partition("#")[0]
+        match = re.fullmatch(
+            r"https://(?:www\.)?instagram\.com/([a-z0-9_][a-z0-9_.]{0,29})"
+            r"(?:/reels|/(?:p|reels?)/[a-z0-9_-]{11})?/?", path, re.ASCII | re.I)
+        if not match:
+            continue
+        name = match[1].lower()
+        if name in reserved or name.endswith(".") or ".." in name or name in hints:
+            continue
+        hints.append(name)
+        if len(hints) == 6:
+            break
+    return hints
+
+
 def indexed_post(url: str, kind: str, *, aliases: bool = True) -> str | None:
     """Canonicalize public permalinks, ignoring index aliases and tracking data."""
     path = url.partition("?")[0]
@@ -211,21 +248,63 @@ def indexed_post(url: str, kind: str, *, aliases: bool = True) -> str | None:
     return f"https://www.instagram.com/{kind}/{match[3]}/"
 
 
+def reel_neighbors(rows: list[dict], anchor: dict) -> tuple[list[dict], list[str]]:
+    """Surface other creators first, keeping index order within each duration band."""
+    origin = (anchor.get("author") or "").lower()
+    seconds = anchor.get("duration")
+    ranked = []
+    for rank, row in enumerate(rows, 1):
+        author = (row.get("author") or "").lower()
+        if author and author == origin:
+            continue
+        if row.get("media") not in (None, "video"):
+            continue
+        if "/p/" in row["url"] and row.get("media") != "video":
+            continue
+        length = row.get("duration")
+        # A long explainer is not a close cut for a short reaction, or vice versa.
+        band = 1
+        if seconds and length:
+            band = 0 if seconds / 2 <= length <= seconds * 2 else 2
+        verified = author and row.get("media") == "video"
+        ranked.append((not verified, band, rank, author if verified else "", row))
+    first, rest, authors = [], [], []
+    for _, _, _, author, row in sorted(ranked):
+        if author and author not in authors:
+            first.append(row)
+            authors.append(author)
+        else:
+            rest.append(row)
+    return first + rest, authors
+
+
 def search(query: str, kind: str, *, compare: bool = False, region: str = "auto",
-           page: int = 1, covers: bool = False) -> dict:
+           page: int = 1, covers: bool = False, anchor: dict | None = None) -> dict:
     """Keep only direct Instagram links from the public web index."""
+    if offline_only(query):
+        raise ValueError("Для ЗооУслуг используй только локальные материалы.")
     if kind not in {"p", "reel", "web"} or not 1 <= len(query.strip()) <= 160:
         raise ValueError("Нужны тема и формат поиска.")
     if region not in {"auto", "ru-ru", "us-en"} or type(page) is not int or not 1 <= page <= 5:
         raise ValueError("Неверный регион или номер страницы.")
+    index_urls = []
+    pending = {}
+    excluded = set()
+    if anchor is not None:
+        seed = LINK.fullmatch(anchor.get("url", ""))
+        if not compare or kind != "reel" or not seed:
+            raise ValueError("Для поиска по образцу нужен просмотренный Reel.")
+        excluded = {seed[2], *anchor.get("grid", [])}
     if region == "auto":
         region = "us-en" if compare and not re.search("[а-яё]", query, re.I) else "ru-ru"
     phrase = query if kind == "web" else f"site:instagram.com/{kind}/ {query}"
     instagram = compare and kind != "web"
     began = time.monotonic()
     queries = []
+    indexed_urls = []
     found = {}
-    for backend in ("auto", "duckduckgo"):
+    # Match the gateway allowlist. DDGS auto may select other engines.
+    for backend in ("brave", "duckduckgo"):
         if queries:
             time.sleep(0.35)
             if instagram:
@@ -236,14 +315,30 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
         except RatelimitException:
             raise
         except (DDGSException, requests.Timeout):
+            if pending:
+                break
             if len(queries) == 2 or (instagram and time.monotonic() - began > 12):
                 raise
             continue
         with ThreadPoolExecutor(max_workers=3) as pool:
             for row, url in zip(rows, pool.map(result_url, rows)):
+                indexed_urls.append(url)
                 if kind == "web":
                     if not public_article(url):
                         continue
+                elif anchor is not None:
+                    url = indexed_post(url, "reel") or indexed_post(url, "p")
+                    if not url:
+                        continue
+                    index_urls.append([len(queries), url])
+                    kind_found, code = LINK.fullmatch(url).groups()
+                    if code in excluded:
+                        continue
+                    if kind_found == "p":
+                        pending.setdefault(code, {"url": url, "title": row["title"][:300],
+                                                  "snippet": (row.get("body") or "")[:320]})
+                        continue
+                    excluded.add(code)
                 elif not (url := indexed_post(url, kind, aliases=instagram)):
                     continue
                 if instagram and url in found:
@@ -253,6 +348,10 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
                     found[url]["snippet"] = (row.get("body") or "")[:320]
         if found or not instagram or time.monotonic() - began > 12:
             break
+    # Fill spare slots with post URLs; only a public video node can confirm them.
+    for code, row in pending.items():
+        if code not in excluded:
+            found[row["url"]] = row
     results = list(found.values())[:6]
     reply = {"attempts": len(queries)}
     if compare:
@@ -261,11 +360,18 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
         reply["queries"] = queries
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(preview_counts, results))
-        # Retain index relevance. A popular but unrelated post should not jump to the top.
+        if anchor is not None:
+            results, authors = reel_neighbors(results, anchor)
+            reply.update(like=anchor["url"], authors=authors, index_urls=index_urls,
+                         scope="Сначала разные авторы видео, приоритет близкой длительности. "
+                               "Сравни действие и надписи через view. По обложке сходство не установлено.")
         images = [(n, row.pop("_cover", None)) for n, row in enumerate(results, 1)]
         if covers:
             with ThreadPoolExecutor(max_workers=3) as pool:
                 reply["frames"] = [f for f in pool.map(cover_preview, images) if f]
+    if compare and (kind == "web" or "like" in reply):
+        if hints := profile_hints(indexed_urls):
+            reply["profile_hints"] = hints
     return {**reply, "results": results}
 
 
@@ -287,22 +393,13 @@ def cover_preview(pair: tuple[int, str | None]) -> dict | None:
 
 
 def read_article(url: str) -> dict:
-    """Read article text via a fixed public reader; never connect to the target locally."""
-    if not public_article(url):
-        raise ValueError("Нужна публичная статья.")
-    with requests.get("https://r.jina.ai/" + url, headers={"Accept": "application/json", "X-Return-Format": "text"},
-                      stream=True, allow_redirects=False, timeout=(5, 25)) as response:
-        response.raise_for_status()
-        data = bytearray()
-        for chunk in response.iter_content(64 * 1024):
-            data.extend(chunk)
-            if len(data) > 2 << 20:
-                raise ValueError("Ответ слишком большой.")
-    page = json.loads(data)["data"]
-    final_url = page.get("finalUrl") or page["url"]
-    if not public_article(final_url) or str(page.get("httpStatus", "200")) != "200":
-        raise ValueError("Статья недоступна.")
-    lines = [line for line in map(str.strip, (page.get("text") or "").splitlines()) if line]
+    """Reject remote readers: their redirects cannot be controlled locally."""
+    raise ValueError("Внешнее чтение отключено. Открой публикацию Instagram через view.")
+
+
+def article_excerpt(text: str) -> str:
+    """Extract nearby copy from an already available text snapshot."""
+    lines = [line for line in map(str.strip, text.splitlines()) if line]
     body = {i for i, line in enumerate(lines) if len(line) >= 40}
     size = sum(len(lines[i]) + 1 for i in body) - 1
     if size < 200:
@@ -319,13 +416,14 @@ def read_article(url: str) -> dict:
             nearby.add(i)
             budget -= len(line) + 1
     excerpt = "\n".join(line for i, line in enumerate(lines) if i in body or i in nearby)[:10000]
-    return {"source": final_url, "title": (page.get("title") or "")[:300], "excerpt": excerpt}
+    return excerpt
 
 
 def fetch_media(url: str, limit: int, *, timeout: tuple[int, int] = (5, 10)) -> bytes:
     """Fetch a bounded public media file, without credentials or redirects."""
     address = urlsplit(url)
-    if address.scheme != "https" or not (address.hostname or "").endswith((".cdninstagram.com", ".fbcdn.net")):
+    if (offline_only(url) or address.scheme != "https" or address.netloc != address.hostname
+            or not (address.hostname or "").endswith((".cdninstagram.com", ".fbcdn.net"))):
         raise ValueError("Недоступный источник медиа.")
     with requests.get(url, stream=True, timeout=timeout, allow_redirects=False) as response:
         if response.status_code != 200:
@@ -358,23 +456,33 @@ def video_frames(url: str, directory: Path, at: float | None = None) -> list[tup
     ffmpeg = ROOT / "node_modules/@ffmpeg-installer/linux-x64/ffmpeg"
     duration = float(subprocess.check_output([probe, *args, "-show_entries", "format=duration",
                                               "-of", "csv=p=0", video], timeout=6))
-    frames = []
     if at is not None and not 0 <= at < duration:
         raise ValueError("Время вне ролика.")
-    times = (0, duration * 0.12, duration * 0.5, duration * 0.85) if at is None else (
-        at, *(at + offset for offset in (0.5, 1, 2) if at + offset < duration - 0.1))
-    for at in times:
-        frame = subprocess.check_output([ffmpeg, *args, "-ss", str(at), "-i", video, "-frames:v", "1",
-                                        "-vf", "scale=480:640:force_original_aspect_ratio=decrease",
-                                        "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], timeout=8)
+
+    def sample(second: float, timeout: int = 8) -> tuple[str, bytes]:
+        frame = subprocess.check_output([ffmpeg, *args, "-ss", str(second), "-i", video, "-frames:v", "1",
+                                         "-vf", "scale=480:640:force_original_aspect_ratio=decrease",
+                                         "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], timeout=timeout)
         if not frame:
             raise ValueError("Кадр недоступен.")
-        frames.append((f"{at:.1f} с из {duration:.1f} с", frame))
+        return f"{second:.1f} с из {duration:.1f} с", frame
+
+    if at is not None:
+        return [sample(at), *(sample(at + offset) for offset in (0.5, 1, 2) if at + offset < duration - 0.1)]
+    frames = [sample(duration * fraction) for fraction in (0, 0.12, 0.5, 0.85)]
+    # A closing line may still be animating at 85%. Keep the overview if the video ends before the audio.
+    if duration >= 5:
+        try:
+            closing = sample(duration - 0.5, timeout=2)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return frames
+        if closing[1] != frames[-1][1]:
+            frames.append(closing)
     return frames
 
 
 def view(url: str, start: int, at: float | None = None) -> dict:
-    """Read an ordered page of slides or four sampled video frames."""
+    """Read an ordered page of slides or a time-labelled video sample."""
     match = LINK.fullmatch(url)
     if not match or type(start) is not int or start < 1:
         raise ValueError("Нужны прямая ссылка Instagram и номер слайда от 1.")
@@ -436,7 +544,7 @@ if __name__ == "__main__":
         if action in {"search", "compare", "web_search"}:
             result = search(item, "web" if action == "web_search" else param,
                             compare=action != "search", region=options.get("region", "auto"),
-                            page=options.get("page", 1), covers=action == "compare")
+                            page=options.get("page", 1), covers=action == "compare", anchor=options.get("anchor"))
         elif action == "profile":
             name, page = profile_name(item), options.get("page", 1)
             result = shared_read(Path(os.environ["PI_IDEA_REFERENCE_GROUP"]), ("profile", name, page),

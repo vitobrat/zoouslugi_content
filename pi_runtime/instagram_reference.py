@@ -191,6 +191,30 @@ def shared_read(group: Path, key: tuple, load) -> dict:
         return result
 
 
+def profile_hints(urls: list[str]) -> list[str]:
+    """Return possible profile inputs, never verified authors or viewed posts."""
+    reserved = {
+        "about", "accounts", "ads", "api", "challenge", "channels", "create", "developer", "direct",
+        "directory", "download", "emails", "explore", "help", "legal", "login", "oauth", "p", "popular", "privacy",
+        "reel", "reels", "share", "signup", "stories", "tags", "terms", "tv", "web",
+    }
+    hints = []
+    for url in urls:
+        path = url.partition("?")[0].partition("#")[0]
+        match = re.fullmatch(
+            r"https://(?:www\.)?instagram\.com/([a-z0-9_][a-z0-9_.]{0,29})"
+            r"(?:/reels|/(?:p|reels?)/[a-z0-9_-]{11})?/?", path, re.ASCII | re.I)
+        if not match:
+            continue
+        name = match[1].lower()
+        if name in reserved or name.endswith(".") or ".." in name or name in hints:
+            continue
+        hints.append(name)
+        if len(hints) == 6:
+            break
+    return hints
+
+
 def indexed_post(url: str, kind: str, *, aliases: bool = True) -> str | None:
     """Canonicalize public permalinks, ignoring index aliases and tracking data."""
     path = url.partition("?")[0]
@@ -224,6 +248,7 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
     instagram = compare and kind != "web"
     began = time.monotonic()
     queries = []
+    indexed_urls = []
     found = {}
     for backend in ("auto", "duckduckgo"):
         if queries:
@@ -241,6 +266,7 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
             continue
         with ThreadPoolExecutor(max_workers=3) as pool:
             for row, url in zip(rows, pool.map(result_url, rows)):
+                indexed_urls.append(url)
                 if kind == "web":
                     if not public_article(url):
                         continue
@@ -266,6 +292,9 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
         if covers:
             with ThreadPoolExecutor(max_workers=3) as pool:
                 reply["frames"] = [f for f in pool.map(cover_preview, images) if f]
+    if compare and (kind == "web" or "like" in reply):
+        if hints := profile_hints(indexed_urls):
+            reply["profile_hints"] = hints
     return {**reply, "results": results}
 
 

@@ -27,12 +27,20 @@ from lxml import html
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__:
+    from .public_web import offline_only
+else:  # The extension launches this file with python -I.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from public_web import offline_only
+
 LINK = re.compile(r"https://(?:www\.)?instagram\.com/(p|reel)/([A-Za-z0-9_-]{1,32})/?")
 
 
 def result_url(row: dict) -> str:
     """Unwrap Brave's public confirmation page without visiting the destination."""
     url = row["href"]
+    if offline_only(url):
+        return ""
     if re.fullmatch(r"/go/v1/[a-zA-Z0-9_-]{1,4096}", url):
         try:
             response = requests.get("https://search.brave.com" + url, allow_redirects=False, timeout=5)
@@ -46,7 +54,9 @@ def result_url(row: dict) -> str:
 
 
 def public_article(url: str) -> bool:
-    """Accept only public-looking HTTPS pages for the external text reader."""
+    """Keep public index leads separate from the local product archive."""
+    if offline_only(url):
+        return False
     addr = urlsplit(url)
     host = addr.hostname or ""
     return bool(addr.scheme == "https" and re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", host)
@@ -214,6 +224,8 @@ def indexed_post(url: str, kind: str, *, aliases: bool = True) -> str | None:
 def search(query: str, kind: str, *, compare: bool = False, region: str = "auto",
            page: int = 1, covers: bool = False) -> dict:
     """Keep only direct Instagram links from the public web index."""
+    if offline_only(query):
+        raise ValueError("Для ЗооУслуг используй только локальные материалы.")
     if kind not in {"p", "reel", "web"} or not 1 <= len(query.strip()) <= 160:
         raise ValueError("Нужны тема и формат поиска.")
     if region not in {"auto", "ru-ru", "us-en"} or type(page) is not int or not 1 <= page <= 5:
@@ -287,22 +299,13 @@ def cover_preview(pair: tuple[int, str | None]) -> dict | None:
 
 
 def read_article(url: str) -> dict:
-    """Read article text via a fixed public reader; never connect to the target locally."""
-    if not public_article(url):
-        raise ValueError("Нужна публичная статья.")
-    with requests.get("https://r.jina.ai/" + url, headers={"Accept": "application/json", "X-Return-Format": "text"},
-                      stream=True, allow_redirects=False, timeout=(5, 25)) as response:
-        response.raise_for_status()
-        data = bytearray()
-        for chunk in response.iter_content(64 * 1024):
-            data.extend(chunk)
-            if len(data) > 2 << 20:
-                raise ValueError("Ответ слишком большой.")
-    page = json.loads(data)["data"]
-    final_url = page.get("finalUrl") or page["url"]
-    if not public_article(final_url) or str(page.get("httpStatus", "200")) != "200":
-        raise ValueError("Статья недоступна.")
-    lines = [line for line in map(str.strip, (page.get("text") or "").splitlines()) if line]
+    """Reject remote readers: their redirects cannot be controlled locally."""
+    raise ValueError("Внешнее чтение отключено. Открой публикацию Instagram через view.")
+
+
+def article_excerpt(text: str) -> str:
+    """Extract nearby copy from an already available text snapshot."""
+    lines = [line for line in map(str.strip, text.splitlines()) if line]
     body = {i for i, line in enumerate(lines) if len(line) >= 40}
     size = sum(len(lines[i]) + 1 for i in body) - 1
     if size < 200:
@@ -319,13 +322,14 @@ def read_article(url: str) -> dict:
             nearby.add(i)
             budget -= len(line) + 1
     excerpt = "\n".join(line for i, line in enumerate(lines) if i in body or i in nearby)[:10000]
-    return {"source": final_url, "title": (page.get("title") or "")[:300], "excerpt": excerpt}
+    return excerpt
 
 
 def fetch_media(url: str, limit: int, *, timeout: tuple[int, int] = (5, 10)) -> bytes:
     """Fetch a bounded public media file, without credentials or redirects."""
     address = urlsplit(url)
-    if address.scheme != "https" or not (address.hostname or "").endswith((".cdninstagram.com", ".fbcdn.net")):
+    if (offline_only(url) or address.scheme != "https" or address.netloc != address.hostname
+            or not (address.hostname or "").endswith((".cdninstagram.com", ".fbcdn.net"))):
         raise ValueError("Недоступный источник медиа.")
     with requests.get(url, stream=True, timeout=timeout, allow_redirects=False) as response:
         if response.status_code != 200:

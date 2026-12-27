@@ -24,6 +24,72 @@ def test_search_can_recover_once_but_does_not_retry_rate_limits(monkeypatch):
     assert len(calls) == 3
 
 
+@pytest.mark.parametrize("first", ["empty", "error", "timeout"])
+def test_instagram_retry_broadens_index_scope_but_preserves_requested_format(monkeypatch, first):
+    """Keep actual permalinks in rank order, never index redirects or profile links."""
+    searches = []
+    prefix = "https://www.instagram.com/"
+
+    class Index:
+        def text(self, phrase, **options):
+            searches.append((phrase, options["region"], options["page"]))
+            if len(searches) == 1:
+                if first == "error":
+                    raise refs.DDGSException("unavailable")
+                if first == "timeout":
+                    raise refs.requests.Timeout
+                return [{"href": prefix + "p/wrong/", "title": "wrong format"}]
+            return [{"href": prefix + path, "title": str(i)} for i, path in enumerate([
+                "reel9/reel/Ab-12345678/?hl=en", "reel/Ab-12345678/", "p/wrong/", "share/reel/Ab-12345678/",
+                "accounts/login/?next=/reel/abc/", "reels/C_d12345678#part", "user/", "reel/item/embed/",
+                "reels/audio/", "reels/videos/",
+            ])] + [{"href": "https://instagram.com.example.org/reel/fake/", "title": "wrong site"}]
+
+    monkeypatch.setattr(refs, "DDGS", lambda **options: Index())
+    monkeypatch.setattr(refs, "preview_counts", lambda row: row)
+    monkeypatch.setattr(refs.time, "sleep", lambda _: None)
+    got = refs.search("pet sitter", "reel", compare=True, page=2)
+    assert searches == [("site:instagram.com/reel/ pet sitter", "us-en", 2),
+                        ("site:instagram.com pet sitter", "us-en", 2)]
+    assert got["queries"] == [s[0] for s in searches] and got["attempts"] == 2
+    assert [(r["url"], r["title"]) for r in got["results"]] == [
+        (prefix + "reel/Ab-12345678/", "0"), (prefix + "reel/C_d12345678/", "5")]
+
+
+def test_slow_index_failure_leaves_time_for_another_source(monkeypatch):
+    """Do not spend the remaining tool budget retrying a stalled index."""
+    clock = iter([0, 13])
+
+    class Index:
+        def text(self, phrase, **options):
+            assert options["backend"] == "auto"
+            raise refs.DDGSException("slow")
+
+    monkeypatch.setattr(refs, "DDGS", lambda **options: Index())
+    monkeypatch.setattr(refs.time, "monotonic", lambda: next(clock))
+    with pytest.raises(refs.DDGSException):
+        refs.search("собака", "reel", compare=True)
+
+
+def test_instagram_search_stops_on_empty_second_attempt_or_limit(monkeypatch):
+    """An empty page and a rate limit have distinct outcomes."""
+    calls = []
+
+    class Index:
+        def text(self, phrase, **options):
+            calls.append(phrase)
+            if len(calls) > 2:
+                raise refs.RatelimitException("busy")
+            return []
+
+    monkeypatch.setattr(refs, "DDGS", lambda **options: Index())
+    monkeypatch.setattr(refs.time, "sleep", lambda _: None)
+    assert refs.search("запись", "p", compare=True)["results"] == []
+    with pytest.raises(refs.RatelimitException):
+        refs.search("запись", "p", compare=True)
+    assert len(calls) == 3
+
+
 def test_view_timeout_retries_only_once(monkeypatch):
     calls = []
 
@@ -73,6 +139,9 @@ def test_idea_search_routes_languages_and_keeps_signed_covers_private(monkeypatc
     class Index:
         def text(self, phrase, **options):
             queries.append((phrase, options["region"], options["page"]))
+            if options["region"] == "ru-ru" and phrase.startswith("site:"):
+                return [{"href": "https://www.instagram.com/p/foo/", "title": "Title"},
+                        {"href": "https://instagram.com/demo/p/Ab_12345678/", "title": "Alias"}]
             return [{"href": "https://www.instagram.com/p/foo/" if phrase.startswith("site:") else "https://example.org/a",
                      "title": "Title", "body": "Snippet"}]
 

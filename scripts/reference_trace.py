@@ -6,6 +6,11 @@ one-based. A request proves input delivery, not attention or audience impact.
 For search by example, follow like_opened to reads[].end, then follow each
 view's found to queries[].end and its one-based result rank. A profile's
 hinted_by records earlier suggestions, never proof of authorship.
+
+screening groups verified Instagram views by post. Its decision is the
+selection, not a claim of influence. first_code_request includes instructions
+and other mentions; first_result_request counts results available before the
+first opening. Equal numbers do not prove which mention prompted a view.
 """
 
 import argparse
@@ -65,6 +70,44 @@ def _events(path: Path):
     with path.open(encoding="utf-8") as file:
         for line, text in enumerate(file, 1):
             yield line, json.loads(text)
+
+
+def _screening(path: Path, reads: list, chosen: list, ads: list, delivered: dict, gaps: list) -> list:
+    """Distinguish the primary example from references opened for comparison."""
+    decisions = {_key(item["source"]): "ad_only" for item in ads}
+    decisions.update({_key(item["source"]): "supporting" for item in chosen[1:]})
+    decisions[_key(chosen[0]["source"])] = "primary"
+    posts = {}
+    for read in reads:
+        if read["action"] != "view" or not read.get("frames") or read["end"] in gaps:
+            continue
+        key = _key(read["source"])
+        if not key.startswith("ig:"):
+            continue
+        code = key[3:]
+        if code not in posts:
+            results = [delivered[hit["query_end"]] for hit in read["found"] if hit["query_end"] not in gaps]
+            posts[code] = {"source": read["source"], "author": read["author"], "opened": [],
+                           "decision": decisions.get(key, "viewed"), "first_code_request": None,
+                           "first_result_request": min(results, default=None),
+                           "first_frame_request": delivered[read["end"]]}
+        post = posts[code]
+        post["opened"].append(read["end"])
+        post["first_frame_request"] = min(post["first_frame_request"], delivered[read["end"]])
+
+    # Scan only for opened codes. Never copy full instructions or brief text into the report.
+    if posts:
+        token = re.compile(r"[A-Za-z0-9_-]+")
+        last = max(post["first_frame_request"] for post in posts.values())
+        for line, event in _events(path):
+            if event["event"] == "request":
+                for match in token.finditer(json.dumps(event, ensure_ascii=False)):
+                    post = posts.get(match[0])
+                    if post and post["first_code_request"] is None:
+                        post["first_code_request"] = line
+            if line == last:
+                break
+    return list(posts.values())
 
 
 def report(path: Path) -> dict:
@@ -156,23 +199,27 @@ def report(path: Path) -> dict:
                        caption_chars=len(payload.get("caption") or ""),
                        excerpt_chars=len(payload.get("excerpt") or ""), replies=len(payload.get("replies") or []))
 
-    def prior_ends(row: dict) -> set[int]:
-        """Require the same tool output before the decision and at selection."""
-        return {calls[key][0] for key, value in discoveries.get(row["request"], {}).items()
-                if key in outputs and value == outputs[key]}
+    delivered, prior = {}, {}
+    for line, items in discoveries.items():
+        prior[line] = set()
+        for key, value in items.items():
+            if key in outputs and value == outputs[key]:
+                end = calls[key][0]
+                prior[line].add(end)
+                delivered.setdefault(end, line)
 
     for query in queries:
         if query["status"] != "delivered":
             continue
-        prior = prior_ends(query)
+        available = prior.get(query["request"], set())
         if query.get("profile"):
-            query["hinted_by"] = [q["end"] for q in queries if q["end"] in prior
+            query["hinted_by"] = [q["end"] for q in queries if q["end"] in available
                                   and query["profile"] in q.get("profile_hints", [])]
         if "requested_like" in query or query.get("like"):
             like = query.get("like")
             query["like_opened"] = [
                 r["end"] for r in reads
-                if r["end"] in prior and r["end"] not in gaps and r["action"] == "view"
+                if r["end"] in available and r["end"] not in gaps and r["action"] == "view"
                 and like and like == query.get("requested_like") == r.get("source") == r["input"]
                 and r["media"] == "video" and any(" с из " in frame["label"] for frame in r["frames"])
             ]
@@ -182,8 +229,8 @@ def report(path: Path) -> dict:
     for read in reads:
         if read["status"] != "delivered":
             continue
-        prior = prior_ends(read)
-        read["found"] = [{"query_end": q["end"], "rank": rank} for q in queries if q["end"] in prior
+        available = prior.get(read["request"], set())
+        read["found"] = [{"query_end": q["end"], "rank": rank} for q in queries if q["end"] in available
                          for rank, candidate in enumerate(q.get("results", []), 1)
                          if _key(candidate["url"]) == _key(read["input"])]
 
@@ -196,9 +243,10 @@ def report(path: Path) -> dict:
 
     chosen = [{**evidence_for(item["source"]), "roles": item["roles"], "observation": item["observation"]}
               for item in [audit, *audit.get("supporting", [])]]
+    ads = [evidence_for(item["source"]) for item in audit.get("ads", [])]
     return {"trace": path.name, "request": request, "select": start, "gaps": sorted(gaps),
             "queries": queries, "reads": reads, "chosen": chosen, "comparison": audit["comparison"],
-            "ads": [evidence_for(item["source"]) for item in audit.get("ads", [])]}
+            "ads": ads, "screening": _screening(path, reads, chosen, ads, delivered, gaps)}
 
 
 if __name__ == "__main__":

@@ -165,3 +165,42 @@ def test_profile_hint_and_sparse_preview_are_not_authorship(trace):
     assert data["reads"][0]["found"] == [{"query_end": 6, "rank": 2}]
     rows[3] = _request()
     assert not run()["queries"][1]["hinted_by"]
+
+
+def test_screening_distinguishes_prior_mention_from_discovery(trace):
+    """A URL already in the instructions remains visible even after a real search."""
+    rows, run, frame = trace
+    rows[0]["instructions"] = URL.replace("demo", "demo-extra")
+    post, = run()["screening"]
+    assert post["first_code_request"] == post["first_result_request"] == 6
+    assert post["first_frame_request"] == 9
+    rows[0]["instructions"] = URL
+    assert run()["screening"][0]["first_code_request"] == 1
+    rows[5] = _request()
+    assert run()["screening"][0]["first_result_request"] is None
+    frame.unlink()
+    assert run()["screening"] == []
+
+
+def test_screening_separates_comparison_from_selection(trace):
+    """Compare several publications but adapt only one, even for an ad."""
+    rows, run, _ = trace
+    audit = rows[10]["audit"]
+    urls = [URL.replace("demo", name) for name in ("guide", "example", "other")]
+    audit["ads"] = [{"source": URL}, {"source": urls[0]}]
+    calls = []
+    for key, source in zip(("second", "third", "fourth", "repeat"),
+                           [*urls, URL.replace("/reel/", "/p/")], strict=True):
+        body = json.dumps({"source": source, "media": "video"})
+        _, label, image = rows[7]["content"]
+        view = [{"type": "text", "text": body}, label, image]
+        sent = [{"type": "input_text", "text": body + "\n" + label["text"]},
+                rows[8]["input"][1]["output"][1]]
+        rows[8]["input"].extend(_request(**{key: sent})["input"])
+        calls.extend(_call(key, "view", source, view))
+    rows[8:8] = calls
+    posts = run()["screening"]
+    assert [p["decision"] for p in posts] == ["primary", "ad_only", "viewed", "viewed"]
+    assert posts[0]["opened"] == [8, 16]
+    audit["supporting"] = [{"source": urls[0], "roles": ["visual"], "observation": "scale"}]
+    assert run()["screening"][1]["decision"] == "supporting"

@@ -4,6 +4,26 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readlinkSync, symlinkSync } from "node:fs";
 
+/** Reject direct addresses and embedded destinations before spawning any reader. */
+function localOnly(value: string) {
+  for (let depth = 0; depth < 4; depth++) {
+    const text = value.normalize("NFKC").replace(/[\p{Default_Ignorable_Code_Point}\s\x00-\x1f]/gu, "")
+      .replace(/[。｡]/g, ".");
+    if (/zoouslugi\.com|jina\.ai/i.test(text)) return true;
+    if (URL.canParse(text)) {
+      const host = new URL(text).hostname.replace(/\.+$/, "");
+      if (/(^|\.)(zoouslugi\.com|jina\.ai)$/i.test(host)) return true;
+    }
+    if (!/%[\da-f]{2}/i.test(text)) return false;
+    try {
+      value = decodeURIComponent(text);
+    } catch {
+      return true;
+    }
+  }
+  return true;
+}
+
 function sourceKey(source: string) {
   const url = new URL(source);
   const instagram = url.pathname.match(/^\/(?:reel|p)\/([\w-]+)\/?$/);
@@ -71,7 +91,7 @@ function claimPrimary(group: string, slot: string, source: string) {
 export default function referenceTool(pi: ExtensionAPI) {
   const group = process.env.PI_IDEA_REFERENCE_GROUP;
   const slot = process.env.PI_IDEA_REFERENCE_SLOT;
-  const candidates = new Set<string>(["https://zoouslugi.com/"]);
+  const candidates = new Set<string>();
   const discovered = new Set<string>();
   const shortlist = new Set<string>();
   const inspected = new Map<string, Preview>();
@@ -180,6 +200,13 @@ export default function referenceTool(pi: ExtensionAPI) {
           {...board, difference});
       }
       if (group && selected) return note("Выбор подтверждён. Теперь вызови concept.");
+      if (localOnly(input)) {
+        const error = "Используй только локальные сведения о ЗооУслугах. Не открывай сайт и его поддомены.";
+        return note(error, {status:"failed", error, ...(action === "inspect"
+          ? {browser:{opened:false, outcome:"rejected"}} : {})});
+      }
+      if (action === "web_read" && URL.canParse(input) && /(^|\.)instagram\.com\.?$/.test(new URL(input).hostname))
+        return note("Для публикаций Instagram используй view с прямой ссылкой.");
       if (group && action === "inspect" && (!shortlist.has(input) || !args.question?.trim())) {
         const error = "Для inspect выбери ссылку из выдачи предыдущих ходов и укажи question: что нужно уточнить?";
         return note(error, {status:"failed", error, browser:{opened:false, outcome:"rejected"}});

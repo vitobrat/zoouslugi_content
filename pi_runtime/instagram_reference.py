@@ -152,6 +152,26 @@ def shared_read(group: Path, key: tuple, load) -> dict:
         return result
 
 
+def indexed_post(url: str, kind: str, *, aliases: bool = True) -> str | None:
+    """Canonicalize public permalinks, ignoring index aliases and tracking data."""
+    path = url.partition("?")[0]
+    if aliases:
+        path = path.partition("#")[0]
+    if direct := LINK.fullmatch(path):
+        return f"https://www.instagram.com/{kind}/{direct[2]}/" if direct[1] == kind else None
+    if not aliases:
+        return None
+    # Modern aliases use an 11-character shortcode. Skip hub paths like /reels/audio/.
+    match = re.fullmatch(
+        r"https://(?:www\.)?instagram\.com/(?:([A-Za-z0-9_][A-Za-z0-9_.]{0,29})/)?"
+        r"(p|reels?)/([A-Za-z0-9_-]{11})/?", path)
+    if not match or match[2].removesuffix("s") != kind:
+        return None
+    if (match[1] or "").lower() in {"share", "accounts", "stories", "explore", "direct"}:
+        return None
+    return f"https://www.instagram.com/{kind}/{match[3]}/"
+
+
 def search(query: str, kind: str, *, compare: bool = False, region: str = "auto",
            page: int = 1, covers: bool = False) -> dict:
     """Keep only direct Instagram links from the public web index."""
@@ -162,37 +182,44 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
     if region == "auto":
         region = "us-en" if compare and not re.search("[а-яё]", query, re.I) else "ru-ru"
     phrase = query if kind == "web" else f"site:instagram.com/{kind}/ {query}"
-    def lookup(backend):
-        return DDGS(timeout=8).text(phrase, region=region, backend=backend, max_results=10, page=page)
-
-    try:
-        rows = lookup("auto")
-        attempts = 1
-    except RatelimitException:
-        raise
-    except (DDGSException, requests.Timeout):
-        time.sleep(0.35)
-        rows = lookup("duckduckgo")
-        attempts = 2
+    instagram = compare and kind != "web"
+    began = time.monotonic()
+    queries = []
     found = {}
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        for row, url in zip(rows, pool.map(result_url, rows)):
-            if kind == "web":
-                if not public_article(url):
+    for backend in ("auto", "duckduckgo"):
+        if queries:
+            time.sleep(0.35)
+            if instagram:
+                phrase = f"site:instagram.com {query}"
+        queries.append(phrase)
+        try:
+            rows = DDGS(timeout=8).text(phrase, region=region, backend=backend, max_results=10, page=page)
+        except RatelimitException:
+            raise
+        except (DDGSException, requests.Timeout):
+            if len(queries) == 2 or (instagram and time.monotonic() - began > 12):
+                raise
+            continue
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for row, url in zip(rows, pool.map(result_url, rows)):
+                if kind == "web":
+                    if not public_article(url):
+                        continue
+                elif not (url := indexed_post(url, kind, aliases=instagram)):
                     continue
-            else:
-                match = LINK.fullmatch(url.split("?")[0])
-                if not match or match[1] != kind:
+                if instagram and url in found:
                     continue
-                url = f"https://www.instagram.com/{kind}/{match[2]}/"
-            found[url] = {"url": url, "title": row["title"][:300]}
-            if compare:
-                found[url]["snippet"] = (row.get("body") or "")[:320]
+                found[url] = {"url": url, "title": row["title"][:300]}
+                if compare:
+                    found[url]["snippet"] = (row.get("body") or "")[:320]
+        if found or not instagram or time.monotonic() - began > 12:
+            break
     results = list(found.values())[:6]
-    reply = {"attempts": attempts}
+    reply = {"attempts": len(queries)}
     if compare:
         reply.update(region=region, page=page)
-    if compare and kind != "web":
+    if instagram:
+        reply["queries"] = queries
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(preview_counts, results))
         # Retain index relevance. A popular but unrelated post should not jump to the top.

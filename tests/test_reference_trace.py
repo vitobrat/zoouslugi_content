@@ -1,0 +1,122 @@
+"""Check source attribution against the request that precedes selection."""
+
+import hashlib
+import json
+
+import pytest
+
+from scripts.reference_trace import report
+
+
+URL = "https://www.instagram.com/reel/demo/"
+TOOL = "instagram_reference"
+
+
+def _call(key, action, value, content, status="returned", **audit):
+    fields = {"tool": TOOL, "id": key + "|fc_id"}
+    return [
+        {**fields, "event": "tool_start", "args": {"action": action, "input": value}},
+        {**fields, "event": "tool_end", "content": content, "audit": {"status": status, **audit}},
+    ]
+
+
+def _request(**values):
+    return {"event": "request", "input": [
+        {"type": "function_call_output", "call_id": key, "output": value} for key, value in values.items()
+    ]}
+
+
+@pytest.fixture
+def trace(tmp_path):
+    """Include a cover, an inspected frame and a rejected select."""
+    path = tmp_path / "session.jsonl"
+    media = tmp_path / "session.jsonl.media"
+    media.mkdir()
+    frames = []
+    for data in (b"thumbnail", b"frame"):
+        digest = hashlib.sha256(data).hexdigest()
+        (media / digest).write_bytes(data)
+        frames.append({"sha256": digest, "saved": True})
+
+    def pair(payload, label, frame):
+        body = json.dumps(payload)
+        return ([{"type": "text", "text": body}, {"type": "text", "text": label}, {"type": "image", **frame}],
+                [{"type": "input_text", "text": body + "\n" + label}, {"type": "input_image", "image_url": frame}])
+
+    search, preview = pair({"results": [{"url": URL.replace("/reel/", "/p/"), "likes": None, "comments": 0}],
+                            "queries": ["site:instagram.com/reel/ пёс", "site:instagram.com пёс"],
+                            "peer_medians": []}, "Превью результата №1", frames[0])
+    view, output = pair({"source": URL, "likes": 18, "plays": 56}, "1/1 0.1 с", frames[1])
+    rows = [
+        _request(),
+        *_call("s", "search", "пёс", search),
+        *_call("bad", "select", URL, [], "failed"),
+        _request(s=preview),
+        *_call("v", "view", URL, view),
+        _request(s=preview, v=output),
+        *_call("ok", "select", URL, [], "selected", source=URL, comparison="why",
+               roles=["story"], observation="what"),
+        _request(s=preview, v=output),
+    ]
+
+    def run():
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        return report(path)
+
+    return rows, run, media / frames[1]["sha256"]
+
+
+def test_actual_frame_and_raw_counts(trace):
+    """Match the post across URL forms without confusing plays and views."""
+    _, run, frame = trace
+    data = run()
+    assert data["request"] == 9 and data["select"] == 10 and not data["gaps"]
+    assert data["chosen"][0]["found"] == [{"query_end": 3, "rank": 1}]
+    assert data["chosen"][0]["opened"] == [8]
+    query = data["queries"][0]
+    assert query["results"][0]["comments"] == 0 and query["results"][0]["likes"] is None
+    assert query["peer_medians"] == []
+    assert query["queries"][-1] == "site:instagram.com пёс"
+    view = data["reads"][0]
+    assert view["plays"] == 56 and view["views"] is None
+    assert view["frames"][0]["sha256"] == frame.name
+
+
+def test_no_credit_for_late_or_replaced_inputs(trace):
+    """A later replay and a preview must not repair missing selection evidence."""
+    rows, run, _ = trace
+    rows[5] = _request()
+    assert not run()["chosen"][0]["found"]
+    rows[8]["input"][1]["output"] = rows[8]["input"][0]["output"]
+    changed = run()
+    assert changed["gaps"] == [8] and not changed["chosen"][0]["opened"]
+    rows[8]["input"].pop()
+    assert run()["reads"][0]["status"] == "absent"
+
+
+def test_media_archive_is_checked_separately(trace):
+    """A recorded image digest is not proof the saved bytes still match."""
+    _, run, frame = trace
+    frame.write_bytes(b"bad")
+    data = run()
+    assert data["gaps"] == [8] and not data["reads"][0]["frames"][0]["verified"]
+
+
+def test_swapped_frame_or_wrong_block_type_is_not_delivery(trace):
+    """Only credit the provider's text followed by its ordered image blocks."""
+    rows, run, _ = trace
+    content = rows[8]["input"][1]["output"]
+    content.reverse()
+    assert run()["gaps"] == [8]
+    content.reverse()
+    content[0]["type"] = "output_text"
+    assert run()["gaps"] == [8]
+
+
+def test_ads_are_checked_even_outside_supporting(trace):
+    """An inspect or a cover alone cannot document a marketing selection."""
+    rows, run, _ = trace
+    rows[10]["audit"]["ads"] = [{"source": URL}, {"source": "https://example.org/ad"}]
+    assert [item["opened"] for item in run()["ads"]] == [[8], []]
+    rows[6]["args"]["action"] = "inspect"
+    assert not run()["ads"][0]["opened"]

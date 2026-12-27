@@ -23,14 +23,26 @@ export function usableAddress(host, ip) {
     (instagram(host) || instagramAsset(host) || host === "t-j.ru" || host.endsWith(".t-j.ru"))));
 }
 
+/** Check the canonical host and encoded destinations before DNS, including images. */
+function offlineOnly(value) {
+  for (let i = 0; i < 5; i++) {
+    value = value.normalize("NFKC").toLowerCase().replaceAll("。", ".")
+      .replace(/[\s\x00-\x1f\u00ad\u200b-\u200d\ufeff]/g, "");
+    if (value.includes("zoouslugi.com") || value.includes("jina.ai")) return true;
+    if (!/%[0-9a-f]{2}/.test(value)) return false;
+    try { value = decodeURIComponent(value); } catch { return true; }
+  }
+  return true;
+}
+
 function publicUrl(url) {
-  return url.protocol === "https:" && !url.port && !url.username && !url.password &&
+  return !offlineOnly(url.href) && url.protocol === "https:" && !url.port && !url.username && !url.password &&
     /^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(url.hostname) &&
     !/\.(?:local|internal|localhost|home|lan|test|invalid)$/.test(url.hostname);
 }
 
 /** Only fetch the chosen document and its display resources. Never forward cookies or auth. */
-function reader(target, info) {
+export function reader(target, info, resolveHost = resolve4) {
   const pins = new Map();
   const ig = instagram(target.hostname);
   let bytes = 0, requests = 0, documents = 0;
@@ -50,7 +62,7 @@ function reader(target, info) {
           !(type === "image" && !ig)) return request.abort();
     }
     if (info.outcome === "blocked" || ++requests > 180 || bytes > 40 * 1024 ** 2) return request.abort();
-    if (!pins.has(url.hostname)) pins.set(url.hostname, resolve4(url.hostname));
+    if (!pins.has(url.hostname)) pins.set(url.hostname, resolveHost(url.hostname));
     const addresses = await pins.get(url.hostname);
     if (!addresses.length || !addresses.every(ip => usableAddress(url.hostname, ip))) return request.abort();
     if (info.outcome === "blocked") return request.abort();

@@ -3,6 +3,9 @@
 Run locally with `python scripts/reference_trace.py TRACE.jsonl`. Keep the JSON
 private: it includes queries and the author's observations. Line numbers are
 one-based. A request proves input delivery, not attention or audience impact.
+For search by example, follow like_opened to reads[].end, then follow each
+view's found to queries[].end and its one-based result rank. A profile's
+hinted_by records earlier suggestions, never proof of authorship.
 """
 
 import argparse
@@ -82,10 +85,8 @@ def report(path: Path) -> dict:
                     if item["call_id"] in outputs:
                         raise ValueError(f"Ambiguous output at line {line}")
                     outputs[item["call_id"]] = item["output"]
-            discoveries[line] = {
-                key: outputs[key] for key, (_, params, _, _) in calls.items()
-                if params["action"] in SEARCH and key in outputs
-            }
+            discoveries[line] = {key: outputs[key] for key, (_, params, _, _) in calls.items()
+                                 if key in outputs and params["action"] in SEARCH | {"view"}}
         if event.get("tool") != "instagram_reference":
             continue
         if kind == "tool_start":
@@ -96,6 +97,8 @@ def report(path: Path) -> dict:
         action = args["action"]
         audit = event.get("audit") or {}
         if action == "select" and audit.get("status") == "selected" and not event.get("isError"):
+            if request != before:
+                raise ValueError(f"Interleaved selection at line {line}")
             break
         if action in SEARCH | READ:
             key = event["id"].split("|")[0]
@@ -111,6 +114,8 @@ def report(path: Path) -> dict:
         info = result.get("audit") or {}
         row = {"end": end, "action": action, "input": value, "cached": info.get("cached", False),
                "request": before, **{k: params[k] for k in ("at", "start", "format", "region", "page") if k in params}}
+        if action == "search" and params.get("like"):
+            row["requested_like"] = params["like"]
         (queries if action in SEARCH else reads).append(row)
         if not request or end >= request or key not in outputs:
             row["status"] = "absent"
@@ -130,31 +135,68 @@ def report(path: Path) -> dict:
         if not all(frame["verified"] for frame in frames):
             gaps.append(end)
         if action in SEARCH:
-            fields = ("region", "page", "attempts", "queries", "peer_medians", "scope")
+            fields = ("region", "page", "attempts", "queries", "peer_medians", "scope",
+                      "profile", "profile_hints", "like")
             row.update({k: payload[k] for k in fields if k in payload})
             row["results"] = [
                 {"url": item["url"], **_metrics(item)}
                 for item in payload["results"]
             ]
+            for frame in frames:
+                # A failed download leaves a hole, not a renumbered result.
+                match = re.fullmatch(r"Превью результата №([1-9][0-9]*)", frame["label"])
+                if not match or int(match[1]) > len(row["results"]):
+                    raise ValueError(f"Unknown preview position at line {end}")
+                candidate = row["results"][int(match[1]) - 1]
+                if "preview_sha256" in candidate:
+                    raise ValueError(f"Duplicate preview at line {end}")
+                candidate["preview_sha256"] = frame["sha256"]
         else:
             row.update(source=payload["source"], **_metrics(payload), total_items=payload.get("total_items"),
                        caption_chars=len(payload.get("caption") or ""),
                        excerpt_chars=len(payload.get("excerpt") or ""), replies=len(payload.get("replies") or []))
 
+    def prior_ends(row: dict) -> set[int]:
+        """Require the same tool output before the decision and at selection."""
+        return {calls[key][0] for key, value in discoveries.get(row["request"], {}).items()
+                if key in outputs and value == outputs[key]}
+
+    for query in queries:
+        if query["status"] != "delivered":
+            continue
+        prior = prior_ends(query)
+        if query.get("profile"):
+            query["hinted_by"] = [q["end"] for q in queries if q["end"] in prior
+                                  and query["profile"] in q.get("profile_hints", [])]
+        if "requested_like" in query or query.get("like"):
+            like = query.get("like")
+            query["like_opened"] = [
+                r["end"] for r in reads
+                if r["end"] in prior and r["end"] not in gaps and r["action"] == "view"
+                and like and like == query.get("requested_like") == r.get("source") == r["input"]
+                and r["media"] == "video" and any(" с из " in frame["label"] for frame in r["frames"])
+            ]
+            if not query["like_opened"] and query["end"] not in gaps:
+                gaps.append(query["end"])
+
+    for read in reads:
+        if read["status"] != "delivered":
+            continue
+        prior = prior_ends(read)
+        read["found"] = [{"query_end": q["end"], "rank": rank} for q in queries if q["end"] in prior
+                         for rank, candidate in enumerate(q.get("results", []), 1)
+                         if _key(candidate["url"]) == _key(read["input"])]
+
     def evidence_for(url: str) -> dict:
         opened = [r for r in reads if r.get("source") == url and (
             (r["action"] == "view" and r["frames"]) or (r["action"] == "web_read" and r["excerpt_chars"]))]
         # A later read via a different URL cannot explain the first discovery.
-        original = _key(opened[0]["input"]) if opened else None
-        first = opened[0]["request"] if opened else None
-        prior = {calls[key][0] for key, value in discoveries.get(first, {}).items() if value == outputs.get(key)}
-        found = [{"query_end": q["end"], "rank": rank} for q in queries if q["end"] in prior
-                 for rank, candidate in enumerate(q.get("results", []), 1) if _key(candidate["url"]) == original]
+        found = opened[0]["found"] if opened else []
         return {"source": url, "found": found, "opened": [r["end"] for r in opened]}
 
     chosen = [{**evidence_for(item["source"]), "roles": item["roles"], "observation": item["observation"]}
               for item in [audit, *audit.get("supporting", [])]]
-    return {"trace": path.name, "request": request, "select": start, "gaps": gaps,
+    return {"trace": path.name, "request": request, "select": start, "gaps": sorted(gaps),
             "queries": queries, "reads": reads, "chosen": chosen, "comparison": audit["comparison"],
             "ads": [evidence_for(item["source"]) for item in audit.get("ads", [])]}
 

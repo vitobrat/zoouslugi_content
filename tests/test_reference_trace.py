@@ -46,7 +46,8 @@ def trace(tmp_path):
     search, preview = pair({"results": [{"url": URL.replace("/reel/", "/p/"), "likes": None, "comments": 0}],
                             "queries": ["site:instagram.com/reel/ пёс", "site:instagram.com пёс"],
                             "peer_medians": []}, "Превью результата №1", frames[0])
-    view, output = pair({"source": URL, "likes": 18, "plays": 56}, "1/1 0.1 с", frames[1])
+    view, output = pair({"source": URL, "media": "video", "likes": 18, "plays": 56},
+                        "1/1 0.1 с из 9.0 с", frames[1])
     rows = [
         _request(),
         *_call("s", "search", "пёс", search),
@@ -120,3 +121,47 @@ def test_ads_are_checked_even_outside_supporting(trace):
     assert [item["opened"] for item in run()["ads"]] == [[8], []]
     rows[6]["args"]["action"] = "inspect"
     assert not run()["ads"][0]["opened"]
+
+
+def test_search_requires_example_in_its_own_input(trace):
+    """A frame restored only at selection cannot explain an earlier query."""
+    rows, run, frame = trace
+    result = json.dumps({"like": URL, "results": [], "profile_hints": ["example"]})
+    search = _call("related", "search", "ответ", [{"type": "text", "text": result}])
+    search[0]["args"].update(like=URL, format="reel")
+    previous = {x["call_id"]: x["output"] for x in rows[8]["input"]}
+    rows[9:9] = [*search, _request(**previous, related=result)]
+    query = run()["queries"][1]
+    assert query["like_opened"] == [8] and query["profile_hints"] == ["example"]
+    rows[8] = _request(s=previous["s"])
+    assert run()["gaps"] == [11]
+    rows[8] = _request(**previous)
+    search[0]["args"]["like"] = URL + "other"
+    assert run()["gaps"] == [11]
+    search[0]["args"]["like"] = URL
+    frame.unlink()
+    assert run()["gaps"] == [8, 11]
+
+
+def test_profile_hint_and_sparse_preview_are_not_authorship(trace):
+    """Match the actual preview rank without assigning a collaborator's post."""
+    rows, run, _ = trace
+    hint = json.dumps({"results": [], "profile_hints": ["example"]})
+    rows[1:1] = [*_call("w", "web_search", "видео", [{"type": "text", "text": hint}]), _request(w=hint)]
+    rows[4]["args"].update(action="profile", input="@example")
+    body = json.dumps({"profile": "example", "results": [
+        {"url": URL + "another"}, {"url": URL, "author": "collaborator"}]})
+    content = rows[5]["content"]
+    content[0]["text"] = body
+    content[1]["text"] = "Превью результата №2"
+    for index in (8, 11):
+        rows[index]["input"][0]["output"][0]["text"] = body + "\n" + content[1]["text"]
+        rows[index]["input"].extend(_request(w=hint)["input"])
+    data = run()
+    profile = data["queries"][1]
+    first, second = profile["results"]
+    assert profile["hinted_by"] == [3] and second["author"] == "collaborator"
+    assert "preview_sha256" not in first and second["preview_sha256"] == content[2]["sha256"]
+    assert data["reads"][0]["found"] == [{"query_end": 6, "rank": 2}]
+    rows[3] = _request()
+    assert not run()["queries"][1]["hinted_by"]

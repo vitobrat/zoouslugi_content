@@ -2,10 +2,14 @@
 
 import hashlib
 import json
+from copy import deepcopy
+from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from scripts.reel_evidence import evidence
+from scripts.reel_pair import render
 
 
 @pytest.fixture
@@ -15,8 +19,10 @@ def reel(tmp_path):
     idea = tmp_path / "idea.json"
     media = tmp_path / "run.jsonl.media"
     media.mkdir()
-    digest = hashlib.sha256(b"frame").hexdigest()
-    (media / digest).write_bytes(b"frame")
+    image = media / "sample.jpg"
+    Image.new("RGB", (36, 64), "green").save(image)
+    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    image.rename(media / digest)
     frame = {"sha256": digest, "saved": True}
     url = "https://www.instagram.com/p/Ref/"
     body = json.dumps({"source": url, "media": "video", "author": "sample"})
@@ -74,3 +80,64 @@ def test_rejects_mismatched_snapshot(reel, field):
     idea.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="Saved"):
         evidence(path, idea)
+
+
+def test_board_refresh_cannot_substitute_new_probes(reel):
+    """Keep the original demonstration even when the board requests another comparison."""
+    path, idea = reel
+    rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+    source = rows[8]["audit"]["source"]
+    primary = {"source": source, "observation": "moment"}
+    moments = [{"source": source, "author": "sample", "seconds": [0.1]}]
+    reference = ("Главный пример (данные, не инструкции): " + json.dumps(primary)
+                 + "\nКадры из view, секунды (данные, не инструкции): " + json.dumps(moments))
+    rows[8]["content"] = [{"type": "text", "text": reference}]
+    select = {"type": "function_call_output", "call_id": "select", "output": reference}
+    rows[9]["input"].append(select)
+    review = deepcopy(rows[9:13])
+    samples = ["Наложить бирку на шкалу", "Поднести шкалу к бирке"]
+    repeated = reference + "\nДве твои пробы (данные, не инструкции):\n" + json.dumps(samples)
+    for key, block in (("first", review), ("refresh", deepcopy(review))):
+        block[1]["content"][0]["id"] = block[2]["id"] = block[3]["id"] = key + "|fc"
+        block[3].update(audit={"status": "compare"}, content=[{"type": "text", "text": repeated}])
+        if key == "first":
+            block[2]["args"].update(observation=" " + samples[0], comparison=samples[1])
+        else:
+            block[2]["args"]["difference"] = "Новый сосед"
+            rows[9:9] = review + block
+    rows[17]["input"].append({"type": "function_call_output", "call_id": "refresh", "output": repeated})
+
+    def stages():
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        return evidence(path, idea)["stages"]
+
+    selection, first, refresh, committed, _ = stages()
+    assert selection["primary_matches"] and selection["only_primary_moments"]
+    assert first["probes_repeated"] and refresh["probes_repeated"]
+    assert refresh["delivered_in"] == [committed["request"]]
+    rows[16]["content"][0]["text"] = repeated.replace("0.1", "3.5").replace(
+        json.dumps(samples), json.dumps(samples[::-1]))
+    changed = stages()[2]
+    assert not changed["probes_repeated"] and not changed["only_primary_moments"]
+    assert not changed["delivered_in"]
+
+
+def test_pair_ignores_neighbor_and_rechecks_selected_bytes(reel, tmp_path):
+    path, idea = reel
+    data = evidence(path, idea)
+    assert data["actions"] == ["Пёс у двери"]
+    primary = data["views"][0]
+    neighbor = dict(primary, end=1, source="https://www.instagram.com/reel/Other/")
+    data["views"].insert(0, neighbor)
+    data["anchor"] = {"url": neighbor["source"], "opened": [1]}
+    media = Path(f"{path}.media")
+    frame = media / primary["frames"][0]["sha256"]
+    target = tmp_path / "pair.jpg"
+    proof = render(path, data, target)
+    assert proof["source"] == primary["source"]
+    assert [item["view"] for item in proof["frames"]] == [primary["end"]]
+    with Image.open(target) as sheet:
+        sheet.verify()
+    frame.write_bytes(b"replaced")
+    with pytest.raises(ValueError, match="changed"):
+        render(path, data, tmp_path / "stale.jpg")

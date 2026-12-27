@@ -10,23 +10,32 @@ from pi_runtime.concept_board import submit
 from workbench.infrastructure.executor import _idea_evidence
 
 
-def test_advertising_receipts_require_a_consistent_session_and_an_opened_marketing_source(tmp_path):
+def test_advertising_distinguishes_the_original_from_optional_research(tmp_path):
     log = tmp_path / "references.jsonl"
     sources = [{"source": f"https://example.org/{i}"} for i in range(4)]
     start = {"status": "purpose", "purpose": "advertising", "skill": "hash"}
+    ads = [{**s, "offer": "Занятие", "evidence": "Показ упражнения", "action": "Записаться"}
+           for s in sources[:3]]
     choice = {"status": "selected", "purpose": "advertising", "compared": sources, "comparison": "Видно действие",
-              "ads": sources[:3], **sources[3], "roles": ["story"],
-              "supporting": [{**sources[0], "roles": ["marketing"]}]}
+              "observation": "Второй показ раскрывает ошибку", **sources[3], "roles": ["story"]}
     commit = {"status": "committed", "concept": {"story": "Свой сюжет"}, "checked": 1, "difference": "Иная задача"}
 
     def evidence(*events):
         log.write_text("".join(json.dumps({"session_id": "mine", **row}) + "\n" for row in events))
         return _idea_evidence(log, "mine", {})
 
-    assert evidence(start, choice, commit)[0]["source"] == sources[3]["source"]
+    for extra in ({}, {"ads": [], "supporting": []}, {"ads": ads[:1]}, {"ads": ads},
+                  {"ads": ads, "supporting": [{**sources[0], "roles": ["marketing"], "observation": "Показ"}]}):
+        selected, compared = evidence(start, {**choice, **extra}, commit)
+        assert selected == {"session_id": "mine", **choice, **extra} and len(compared) == 4
+    for invalid in ([ads[0]] * 2, [{**ads[0], "source": "https://example.org/unseen"}],
+                    [{**ads[0], "action": " "}], [*ads, {**ads[0], **sources[3]}]):
+        with pytest.raises(ValueError):
+            evidence(start, {**choice, "ads": invalid}, commit)
     for bad in ([start, choice, {**commit, "session_id": "other"}], [start, commit, choice],
-                [start, {**choice, "supporting": []}, commit], [start, choice, {**commit, "difference": ""}],
-                [start, {**choice, "ads": sources[:2] + [{"source": "https://example.org/unseen"}]}, commit]):
+                [{**start, "skill": ""}, choice, commit], [start, choice, {**commit, "difference": ""}],
+                [start, {**choice, "observation": " "}, commit], [start, {**choice, "compared": sources[:3]}, commit],
+                [start, {**choice, "compared": [sources[3], sources[3], sources[1]]}, commit]):
         with pytest.raises(ValueError):
             evidence(*bad)
 

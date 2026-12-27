@@ -204,7 +204,7 @@ def shared_read(group: Path, key: tuple, load) -> dict:
         return result
 
 
-def profile_hints(urls: list[str]) -> list[str]:
+def profile_hints(urls: list[str], *, origin: str = "") -> list[str]:
     """Return possible profile inputs, never verified authors or viewed posts."""
     reserved = {
         "about", "accounts", "ads", "api", "challenge", "channels", "create", "developer", "direct",
@@ -220,7 +220,7 @@ def profile_hints(urls: list[str]) -> list[str]:
         if not match:
             continue
         name = match[1].lower()
-        if name in reserved or name.endswith(".") or ".." in name or name in hints:
+        if name == origin or name in reserved or name.endswith(".") or ".." in name or name in hints:
             continue
         hints.append(name)
         if len(hints) == 6:
@@ -302,6 +302,8 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
     began = time.monotonic()
     queries = []
     indexed_urls = []
+    origin = ((anchor or {}).get("author") or "").lower()
+    partial = None
     found = {}
     # Match the gateway allowlist. DDGS auto may select other engines.
     for backend in ("brave", "duckduckgo"):
@@ -314,8 +316,10 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
             rows = DDGS(timeout=8).text(phrase, region=region, backend=backend, max_results=10, page=page)
         except RatelimitException:
             raise
-        except (DDGSException, requests.Timeout):
-            if pending:
+        except (DDGSException, requests.Timeout) as error:
+            # A failed wider search must not discard leads from the first attempt.
+            if pending or (instagram and profile_hints(indexed_urls, origin=origin)):
+                partial = type(error).__name__
                 break
             if len(queries) == 2 or (instagram and time.monotonic() - began > 12):
                 raise
@@ -354,6 +358,8 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
             found[row["url"]] = row
     results = list(found.values())[:6]
     reply = {"attempts": len(queries)}
+    if partial:
+        reply["partial"] = f"Вторая попытка не удалась ({partial}). Вот что нашлось с первой."
     if compare:
         reply.update(region=region, page=page)
     if instagram:
@@ -363,15 +369,19 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
         if anchor is not None:
             results, authors = reel_neighbors(results, anchor)
             reply.update(like=anchor["url"], authors=authors, index_urls=index_urls,
-                         scope="Сначала разные авторы видео, приоритет близкой длительности. "
-                               "Сравни действие и надписи через view. По обложке сходство не установлено.")
+                         scope="Порядок учитывает автора и длину ролика, когда они известны. "
+                               "Место в выдаче не означает сходства идей. "
+                               "Сравни через view с исходным роликом: что именно делает герой и почему? "
+                               "Для объяснения — что и как показывают, чтобы зритель понял?")
         images = [(n, row.pop("_cover", None)) for n, row in enumerate(results, 1)]
         if covers:
             with ThreadPoolExecutor(max_workers=3) as pool:
                 reply["frames"] = [f for f in pool.map(cover_preview, images) if f]
-    if compare and (kind == "web" or "like" in reply):
-        if hints := profile_hints(indexed_urls):
-            reply["profile_hints"] = hints
+    if compare and (hints := profile_hints(indexed_urls, origin=origin)):
+        reply["profile_hints"] = hints
+        if not results:
+            reply["next"] = ("Это имена из адресов, не проверенные авторы. В profile найди публикацию "
+                             "с той же ситуацией или наглядным объяснением и проверь её через view.")
     return {**reply, "results": results}
 
 
@@ -564,4 +574,8 @@ if __name__ == "__main__":
             raise ValueError("Неизвестная операция.")
         print(json.dumps(result, ensure_ascii=False))
     except Exception as error:
-        print(json.dumps({"error": f"Референс недоступен ({type(error).__name__})."}))
+        message = f"Референс недоступен ({type(error).__name__})."
+        if isinstance(error, DDGSException) and not isinstance(error, RatelimitException):
+            message += (" Если нужен другой пример, проверь profile уже найденного автора. "
+                        "Для нового поиска возьми короткую фразу о поступке или о том, что показывают.")
+        print(json.dumps({"error": message}))

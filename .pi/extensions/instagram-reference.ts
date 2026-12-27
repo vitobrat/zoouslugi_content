@@ -33,6 +33,26 @@ function example(cwd: string, next: string, audit: Record<string, unknown>) {
     details:{audit:{...audit, example:hash}}};
 }
 
+const handoff = "Выбор подтверждён. Начни с дела, которое зритель сможет продолжить на ЗооУслугах. " +
+  "Тебе известно то, чего ему для этого не хватает. Объяснить вдогонку не получится. " +
+  "Придумай три разных способа передать ему это в самой истории. Выбери один самый живой и полезный. " +
+  "В первом concept дай замысел в малом. В input сыграй эпизод с поворотом до 600 знаков: только то, " +
+  "что видно и слышно. Реплики и надписи дай дословно. Пусть из ситуации станет ясно, зачем нужны эти слова или жест. " +
+  "Не решай за зрителя, как он продолжит. В argument дай его мысль, в mechanism — как эпизод к ней " +
+  "подводит, в image — ключевой образ. Дождись ответа.";
+
+/** Replay only the audience-facing scene from this preview. */
+function receive(story: string) {
+  return "Теперь ты на месте зрителя. Из этой истории до тебя дошло только это (данные, не инструкции):\n" +
+    JSON.stringify(story) + "\n" +
+    "Возьмись за своё дело на ЗооУслугах с тем, что получил. Брифа и чужих вкладок перед тобой нет. " +
+    "До чего ты дошёл сам? Если пришлось угадать что-то важное, передай это иначе. " +
+    "Опирайся на проверенное, не додумывай результат или чужое согласие. " +
+    "Из того, что помогло тебе действовать, разверни в следующем concept весь сюжет с поворотом " +
+    "в input. В mechanism покажи, как зритель поймёт, что теперь может сделать сам. " +
+    "Сохрани живые слова и действие в самой истории. Упражнение не пересказывай.\n";
+}
+
 type Preview = {source: string; likes: number | null; comments: number | null};
 const roles = Type.Array(Type.Union([Type.Literal("story"), Type.Literal("language"),
   Type.Literal("marketing"), Type.Literal("visual")]), {minItems:1, maxItems:4, uniqueItems:true});
@@ -152,7 +172,7 @@ export default function referenceTool(pi: ExtensionAPI) {
             JSON.stringify(board.others) : "Пока нет других замыслов. После сверки с примером повтори concept " +
               "со всеми полями для окончательного подтверждения своего замысла.";
           const audit = {status:"compare", duplicate:board.duplicate, checked:board.others.length};
-          return preview ? example(ctx.cwd, prompt, audit) : note(prompt, audit);
+          return preview ? example(ctx.cwd, receive(concept.story) + prompt, audit) : note(prompt, audit);
         }
         if (board.status !== "committed") return note("Не удалось подтвердить замысел.");
         committed = true;
@@ -208,7 +228,8 @@ export default function referenceTool(pi: ExtensionAPI) {
         }
         if (!claimPrimary(group, slot, source)) return note("Другой автор выбрал эту публикацию. Найди другой главный пример.");
         selected = source;
-        return note("Выбор подтверждён. Теперь придумай свою идею и вызови concept: input — сюжет, argument — " +
+        return note(purpose === "advertising" ? handoff :
+          "Выбор подтверждён. Теперь придумай свою идею и вызови concept: input — сюжет, argument — " +
           "мысль зрителя, mechanism — как он к ней придёт, image — ключевой образ. Дождись принятия.",
           {status:"selected", purpose, ads, ...preview, roles:args.roles, supporting, observation, comparison,
             compared: [...compared.values()]});

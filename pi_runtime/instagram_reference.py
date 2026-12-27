@@ -236,10 +236,23 @@ def read_article(url: str) -> dict:
     final_url = page.get("finalUrl") or page["url"]
     if not public_article(final_url) or str(page.get("httpStatus", "200")) != "200":
         raise ValueError("Статья недоступна.")
-    paragraphs = [line.strip() for line in (page.get("text") or "").splitlines() if len(line.strip()) >= 40]
-    excerpt = "\n".join(paragraphs)[:10000]
-    if len(excerpt) < 200:
+    lines = [line for line in map(str.strip, (page.get("text") or "").splitlines()) if line]
+    body = {i for i, line in enumerate(lines) if len(line) >= 40}
+    size = sum(len(lines[i]) + 1 for i in body) - 1
+    if size < 200:
         raise ValueError("Недостаточно текста для разбора.")
+    # Keep nearby headlines and calls to action without displacing body text.
+    budget = min(600, 10000 - size)
+    nearby = set()
+    for i, line in enumerate(lines):
+        if budget <= 0:
+            break
+        if i in body or (i - 1 not in body and i + 1 not in body):
+            continue
+        if len(line) < budget and any(c.isalpha() for c in line) and not re.search(r"@|://|(?:\d\D*){7}", line):
+            nearby.add(i)
+            budget -= len(line) + 1
+    excerpt = "\n".join(line for i, line in enumerate(lines) if i in body or i in nearby)[:10000]
     return {"source": final_url, "title": (page.get("title") or "")[:300], "excerpt": excerpt}
 
 

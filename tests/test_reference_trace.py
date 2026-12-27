@@ -103,6 +103,20 @@ def test_media_archive_is_checked_separately(trace):
     assert data["gaps"] == [8] and not data["reads"][0]["frames"][0]["verified"]
 
 
+def test_same_turn_view_neither_invalidates_nor_supplies_selection(trace):
+    """Keep earlier evidence when an extra timestamp is requested alongside select."""
+    rows, run, _ = trace
+    extra = _call("later", "view", URL, rows[7]["content"])
+    extra[0]["args"]["at"] = 7.7
+    rows[9:9] = extra
+    data = run()
+    assert data["reads"][1]["status"] == "same_turn"
+    assert not data["gaps"] and data["chosen"][0]["opened"] == [8]
+    rows[8]["input"].pop()
+    data = run()
+    assert data["gaps"] == [8] and data["chosen"][0]["opened"] == []
+
+
 def test_swapped_frame_or_wrong_block_type_is_not_delivery(trace):
     """Only credit the provider's text followed by its ordered image blocks."""
     rows, run, _ = trace

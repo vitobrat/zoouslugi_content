@@ -117,6 +117,10 @@ def report(path: Path) -> dict:
         if action == "search" and params.get("like"):
             row["requested_like"] = params["like"]
         (queries if action in SEARCH else reads).append(row)
+        # A sibling tool call cannot inform the choice made in the same response.
+        if request is not None and before == request and end > request:
+            row["status"] = "same_turn"
+            continue
         if not request or end >= request or key not in outputs:
             row["status"] = "absent"
             gaps.append(end)

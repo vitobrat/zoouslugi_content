@@ -21,7 +21,7 @@ def test_search_can_recover_once_but_does_not_retry_rate_limits(monkeypatch):
     assert refs.search("пример", "p")["results"][0]["title"] == "sample"
     with pytest.raises(refs.RatelimitException):
         refs.search("пример", "p")
-    assert len(calls) == 3
+    assert calls == ["brave", "duckduckgo", "brave"]
 
 
 @pytest.mark.parametrize("first", ["empty", "error", "timeout"])
@@ -62,7 +62,7 @@ def test_slow_index_failure_leaves_time_for_another_source(monkeypatch):
 
     class Index:
         def text(self, phrase, **options):
-            assert options["backend"] == "auto"
+            assert options["backend"] == "brave"
             raise refs.DDGSException("slow")
 
     monkeypatch.setattr(refs, "DDGS", lambda **options: Index())

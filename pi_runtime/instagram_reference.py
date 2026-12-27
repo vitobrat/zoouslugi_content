@@ -225,7 +225,8 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
     began = time.monotonic()
     queries = []
     found = {}
-    for backend in ("auto", "duckduckgo"):
+    # Match the gateway allowlist. DDGS auto may select other engines.
+    for backend in ("brave", "duckduckgo"):
         if queries:
             time.sleep(0.35)
             if instagram:

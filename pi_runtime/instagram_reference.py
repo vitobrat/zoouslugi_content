@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from itertools import islice
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -152,8 +153,55 @@ def shared_read(group: Path, key: tuple, load) -> dict:
         return result
 
 
+def _failure_code(exc: BaseException) -> str:
+    """Keep only known exception classes, never messages or provider data."""
+    code = type(exc).__name__
+    return code if code in {
+        "DDGSException", "TimeoutException", "RatelimitException", "Timeout", "ReadTimeout",
+        "ConnectTimeout", "ValueError", "KeyError", "TypeError", "OSError",
+    } else "other"
+
+
+class _LookupWatch:
+    """Measure one grouped search without inspecting requests or changing retries."""
+
+    def __init__(self):
+        self.data = dict(calls=[], pause=None, filter=None, metadata=None, covers=None,
+                         rows=None, kept=None, frames=None, outcome="ok")
+        self._previous_end = None
+
+    @contextmanager
+    def phase(self, name):
+        """Time the original operation, including an exceptional exit."""
+        code = "ok"
+        start = time.monotonic_ns()
+        try:
+            yield
+        except BaseException as exc:
+            end = time.monotonic_ns()
+            code = _failure_code(exc)
+            raise
+        else:
+            end = time.monotonic_ns()
+        finally:
+            if name == "lookup":
+                if self._previous_end is not None:
+                    self.data["pause"] = start - self._previous_end
+                self._previous_end = end
+                self.data["calls"].append([end - start, code])
+            else:
+                self.data[name] = end - start
+
+    def emit(self):
+        """Write a private side record. A broken sink must not mask the result."""
+        try:
+            print("LOOKUP1 " + json.dumps(self.data, separators=(",", ":")), file=sys.stderr, flush=True)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def search(query: str, kind: str, *, compare: bool = False, region: str = "auto",
-           page: int = 1, covers: bool = False) -> dict:
+           page: int = 1, covers: bool = False, watch: _LookupWatch | None = None) -> dict:
     """Keep only direct Instagram links from the public web index."""
     if kind not in {"p", "reel", "web"} or not 1 <= len(query.strip()) <= 160:
         raise ValueError("Нужны тема и формат поиска.")
@@ -162,8 +210,11 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
     if region == "auto":
         region = "us-en" if compare and not re.search("[а-яё]", query, re.I) else "ru-ru"
     phrase = query if kind == "web" else f"site:instagram.com/{kind}/ {query}"
+    phase = watch.phase if watch else nullcontext
+
     def lookup(backend):
-        return DDGS(timeout=8).text(phrase, region=region, backend=backend, max_results=10, page=page)
+        with phase("lookup"):
+            return DDGS(timeout=8).text(phrase, region=region, backend=backend, max_results=10, page=page)
 
     try:
         rows = lookup("auto")
@@ -174,8 +225,10 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
         time.sleep(0.35)
         rows = lookup("duckduckgo")
         attempts = 2
+    if watch and isinstance(rows, list):
+        watch.data["rows"] = len(rows)
     found = {}
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with phase("filter"), ThreadPoolExecutor(max_workers=3) as pool:
         for row, url in zip(rows, pool.map(result_url, rows)):
             if kind == "web":
                 if not public_article(url):
@@ -189,17 +242,21 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
             if compare:
                 found[url]["snippet"] = (row.get("body") or "")[:320]
     results = list(found.values())[:6]
+    if watch:
+        watch.data["kept"] = len(results)
     reply = {"attempts": attempts}
     if compare:
         reply.update(region=region, page=page)
     if compare and kind != "web":
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with phase("metadata"), ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(preview_counts, results))
         # Retain index relevance. A popular but unrelated post should not jump to the top.
         images = [(n, row.pop("_cover", None)) for n, row in enumerate(results, 1)]
         if covers:
-            with ThreadPoolExecutor(max_workers=3) as pool:
+            with phase("covers"), ThreadPoolExecutor(max_workers=3) as pool:
                 reply["frames"] = [f for f in pool.map(cover_preview, images) if f]
+    if watch:
+        watch.data["frames"] = len(reply.get("frames", []))
     return {**reply, "results": results}
 
 
@@ -351,13 +408,16 @@ def shared_view(group: Path, url: str, start: int, at: float | None) -> dict:
 
 
 if __name__ == "__main__":
+    watch = None
     try:
         action, item, param, *extra = sys.argv[1:]
         options = json.loads(extra[0]) if extra else {}
         if action in {"search", "compare", "web_search"}:
+            if action != "search" and os.environ.get("PI_IDEA_REFERENCE_GROUP"):
+                watch = _LookupWatch()
             result = search(item, "web" if action == "web_search" else param,
                             compare=action != "search", region=options.get("region", "auto"),
-                            page=options.get("page", 1), covers=action == "compare")
+                            page=options.get("page", 1), covers=action == "compare", watch=watch)
         elif action == "profile":
             name, page = profile_name(item), options.get("page", 1)
             result = shared_read(Path(os.environ["PI_IDEA_REFERENCE_GROUP"]), ("profile", name, page),
@@ -377,4 +437,8 @@ if __name__ == "__main__":
             raise ValueError("Неизвестная операция.")
         print(json.dumps(result, ensure_ascii=False))
     except Exception as error:
+        if watch:
+            watch.data["outcome"] = _failure_code(error)
         print(json.dumps({"error": f"Референс недоступен ({type(error).__name__})."}))
+    if watch:
+        watch.emit()

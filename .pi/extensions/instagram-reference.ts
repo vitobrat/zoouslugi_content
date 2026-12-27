@@ -19,6 +19,30 @@ function note(message: string, audit: Record<string, unknown> = {status: "failed
   return {content: [{type: "text" as const, text: message}], details: {audit}};
 }
 
+const lookupCodes = new Set(["ok", "DDGSException", "TimeoutException", "RatelimitException",
+  "Timeout", "ReadTimeout", "ConnectTimeout", "ValueError", "KeyError", "TypeError", "OSError", "other"]);
+
+/** Accept one compact timing record. Never forward arbitrary child diagnostics. */
+function lookupAudit(stderr: string) {
+  const prefix = "LOOKUP1 ";
+  if (!stderr || !stderr.startsWith(prefix) || Buffer.byteLength(stderr) > 1024) return null;
+  const bounded = (n: unknown, max = 65_000_000_000) =>
+    typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= max;
+  try {
+    const data = JSON.parse(stderr.slice(prefix.length));
+    // Round-trip also rejects duplicate keys, partial lines and extra output.
+    if (!data || prefix + JSON.stringify(data) + "\n" !== stderr || Object.keys(data).length !== 9) return null;
+    const {calls, pause, filter, metadata, covers, rows, kept, frames, outcome} = data;
+    if (!Array.isArray(calls) || calls.length > 2 || !lookupCodes.has(outcome) ||
+        !calls.every(pair => Array.isArray(pair) && pair.length === 2 && bounded(pair[0]) && lookupCodes.has(pair[1])) ||
+        ![pause, filter, metadata, covers].every(n => n === null || bounded(n)) ||
+        !(rows === null || bounded(rows, 10)) || ![kept, frames].every(n => n === null || bounded(n, 6))) return null;
+    return {calls, pause, filter, metadata, covers, rows, kept, frames, outcome};
+  } catch {
+    return null;
+  }
+}
+
 function example(cwd: string, next: string, audit: Record<string, unknown>) {
   const root = join(cwd, "content_skills/advertising-creative-ru/references");
   const sample = join(root, "local-example.jpg");
@@ -221,11 +245,14 @@ export default function referenceTool(pi: ExtensionAPI) {
           action === "view" ? String(start ?? 1) : format ?? "p",
           ...(group ? [JSON.stringify({region:args.region, page:args.page, at:args.at})] : [])];
       let payload;
+      let timing: {lookup?: ReturnType<typeof lookupAudit>} = {};
       try {
         const result = await pi.exec(join(ctx.cwd, ".venv/bin/python"), ["-I", ...params],
           { cwd: ctx.cwd, signal, timeout: 65_000, maxBuffer: 8 * 1024 * 1024 });
         if (result.code !== 0) throw new Error("Сервис референсов недоступен.");
         payload = JSON.parse(result.stdout);
+        if (group && (action === "search" || action === "web_search"))
+          timing = {lookup: lookupAudit(result.stderr)};
       } catch (error) {
         if (!group || signal?.aborted) throw error;
         return note("Просмотр не завершён. Используй доступные материалы или другой источник.");
@@ -234,7 +261,7 @@ export default function referenceTool(pi: ExtensionAPI) {
       const search = action === "search" || action === "web_search" || action === "profile";
       if (group) {
         if (summary.error) return note(`${summary.error} Используй другой источник или ранее полученные данные.`,
-          {status:"failed", error:summary.error, browser:summary.browser, cached:summary.cached});
+          {status:"failed", error:summary.error, browser:summary.browser, cached:summary.cached, ...timing});
         for (const row of summary.results ?? []) {
           candidates.add(row.url);
           discovered.add(sourceKey(row.url));
@@ -264,7 +291,7 @@ export default function referenceTool(pi: ExtensionAPI) {
         {type: "text" as const, text: f.label},
         {type: "image" as const, mimeType: "image/jpeg", data: f.jpeg},
       ])], details: { action, frames: frames.length, audit: {...audit, attempts: summary.attempts,
-        profile:summary.profile, cached:summary.cached} } };
+        profile:summary.profile, cached:summary.cached, ...timing} } };
     },
   });
 }

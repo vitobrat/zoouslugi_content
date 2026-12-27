@@ -62,14 +62,16 @@ def _idea_evidence(log: Path, session_id: str, receipt: dict) -> tuple[dict, dic
     if intent not in {"editorial", "advertising"} or intent != choice.get("purpose"):
         raise ValueError("Цель исследования изменилась после выбора.")
     compared = {item["source"]: item for item in choice.get("compared", [])}
-    if len(compared) < 3 or choice["source"] not in compared or not choice.get("comparison"):
+    if (len(compared) < 3 or choice["source"] not in compared
+            or not choice.get("observation", "").strip() or not choice.get("comparison", "").strip()):
         raise ValueError("Нет подтверждения сравнения трёх разных источников.")
-    if intent == "advertising":
-        ads = {ad["source"] for ad in choice.get("ads", [])}
-        marketing = {item["source"] for item in [choice, *choice.get("supporting", [])]
-                     if "marketing" in item.get("roles", [])}
-        if not purpose.get("skill") or len(ads) != 3 or not ads <= compared.keys() or not ads & marketing:
-            raise ValueError("Не подтверждён разбор рекламы и выбор рекламного примера.")
+    if intent == "advertising" and not purpose.get("skill"):
+        raise ValueError("Нет подтверждения получения рекламного задания.")
+    ads = choice.get("ads", [])
+    sources = {ad["source"] for ad in ads}
+    if (len(ads) > 3 or len(sources) != len(ads) or not sources <= compared.keys()
+            or any(not ad.get(field, "").strip() for ad in ads for field in ("offer", "evidence", "action"))):
+        raise ValueError("Нет подтверждения разбора указанных реклам.")
     if not committed.get("concept") or (committed.get("checked") and not committed.get("difference")):
         raise ValueError("Нет подтверждения сравнения замыслов.")
     receipt.update(idea_concept=committed, idea_purpose=purpose)

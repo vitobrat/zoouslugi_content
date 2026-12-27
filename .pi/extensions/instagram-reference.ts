@@ -105,6 +105,7 @@ export default function referenceTool(pi: ExtensionAPI) {
   const grids = new Map<string, Set<string>>();
   const candidates = new Set<string>();
   const discovered = new Set<string>();
+  const available = new Set<string>();
   const shortlist = new Set<string>();
   const inspected = new Map<string, Preview>();
   const ready = new Map<string, Preview>();
@@ -121,10 +122,10 @@ export default function referenceTool(pi: ExtensionAPI) {
   pi.on("turn_start", () => {
     canPitch = !!selected;
     reviewed = revision;
+    for (const key of discovered) available.add(key);
     for (const url of candidates) shortlist.add(url);
     for (const [url, preview] of inspected) ready.set(url, preview);
   });
-  let searchedInstagram = false;
   pi.registerTool({
     name: "instagram_reference",
     label: "Instagram references",
@@ -134,12 +135,15 @@ export default function referenceTool(pi: ExtensionAPI) {
       (group ? " Find Instagram posts with search or profile. Use web_search only for profile_hints. " +
         "Search input up to 160 characters. Change page or region as needed. Covers are not views. " +
         "To find other creators, search format=reel with like=exact URL of a video viewed in an earlier turn " +
-        "and input=words describing its visible action or reaction. Check candidates via view. " +
+        "and input=the specific situation and why they act that way, or what they demonstrate and how. " +
         "Use at (seconds) for video detail. Open posts with view. Skip web_read and inspect. " +
-        "Compare 3+ viewed Instagram posts and their likes/comments (null = unknown). " +
+        "Compare 3+ different posts opened with view. A similar topic, structure or engagement is not enough. " +
         "Start with purpose (input: advertising or editorial). profile takes an Instagram handle and page. " +
-        "Select the primary URL with roles, observation, comparison and optional supporting sources. " +
-        "Advertising requires ads: 3 viewed promotions, one found via search or profile and used as marketing. After select call concept " +
+        "Select one primary URL from search/profile, opened in an earlier turn (for video: a timed Reel). " +
+        "Give roles, observation (specific moment, what happens and what the viewer understands), " +
+        "comparison (why this idea will still be recognizable in the brief, unlike the alternatives). " +
+        "Omit supporting unless a separate contribution will be visible; identify its exact moment and use. " +
+        "Optional ads are research notes only, not credits. No marketing role required. After select call concept " +
         "(input = plot, argument, mechanism, image), wait for confirmation. Explain in Russian." : ""),
     parameters: Type.Object({
       action: Type.Union([Type.Literal("search"), Type.Literal("view"), ...(group ? [
@@ -153,7 +157,7 @@ export default function referenceTool(pi: ExtensionAPI) {
         ads: Type.Optional(Type.Array(Type.Object({
           source: Type.String({maxLength:2048}), offer: Type.String({maxLength:320}),
           evidence: Type.String({maxLength:480}), action: Type.String({maxLength:320}),
-        }), {minItems:3, maxItems:3})),
+        }), {maxItems:3})),
         argument: Type.Optional(Type.String({maxLength:400})),
         mechanism: Type.Optional(Type.String({maxLength:400})),
         image: Type.Optional(Type.String({maxLength:400})),
@@ -232,7 +236,6 @@ export default function referenceTool(pi: ExtensionAPI) {
       if (group && action === "web_read" && !candidates.has(input))
         return note("Проверь имя из profile_hints через profile, затем открой публикацию через view.");
       if (action === "select" && group && slot) {
-        if (!searchedInstagram) return note("До выбора попробуй также search или profile в Instagram.");
         const preview = ready.get(input);
         const observation = args.observation?.trim();
         const comparison = args.comparison?.trim();
@@ -240,7 +243,12 @@ export default function referenceTool(pi: ExtensionAPI) {
         if (compared.size < 3) return note(`Просмотрено разных источников: ${compared.size}. Нужно минимум три. ` +
           "Открой другие публикации Instagram через view и дождись результатов перед select.");
         if (!preview || !observation || !comparison || !args.roles?.length)
-          return note("Выбери просмотренную ссылку. Укажи roles, observation и comparison: что пригодится и почему?");
+          return note("Укажи URL из view и roles. В observation — момент и что по нему понятно, в comparison — " +
+            "почему именно эту идею можно узнать в новой работе. Если не подходит, поищи другой пример.");
+        if (!available.has(sourceKey(preview.source)))
+          return note("Найди основную публикацию через profile или search. Дождись результатов перед select.");
+        if (video && !moments.has(preview))
+          return note("Для видео выбери один Reel из view с кадрами и секундами. Дождись их перед select.");
         const {source} = preview;
         compared.set(sourceKey(source), preview);
         const supporting = [];
@@ -260,16 +268,14 @@ export default function referenceTool(pi: ExtensionAPI) {
             if (!opened || /(^|\.)zoouslugi\.com$/.test(new URL(opened.source).hostname)
                 || !ad.offer.trim() || !ad.evidence.trim() || !ad.action.trim())
               return note("В ads нужны открытые ссылки и конкретные offer, evidence, action.");
-            // The receipt verifier joins ads to compared and marketing by exact URL.
+            // Resolve aliases without replacing the exact URL of a selected source.
             const key = sourceKey(opened.source);
             if (!chosen.has(key)) compared.set(key, opened);
             ads.push({...ad, source:compared.get(key)!.source});
           }
           const keys = new Set(ads.map(ad => sourceKey(ad.source)));
-          if (keys.size !== 3 || ![{source, roles:args.roles}, ...supporting].some(
-            item => item.roles.includes("marketing") && keys.has(sourceKey(item.source)) && discovered.has(sourceKey(item.source))))
-            return note("Разбери в ads три разные просмотренные рекламы. Хотя бы одну с ролью marketing " +
-              "нужно найти через search или profile и открыть через view.");
+          if (keys.size !== ads.length || ads.length > 3)
+            return note("Поле ads необязательно. Укажи до трёх разных просмотренных реклам без повторов.");
         }
         if (!claimPrimary(group, slot, source)) return note("Другой автор выбрал эту публикацию. Найди другой главный пример.");
         selected = source;
@@ -302,7 +308,6 @@ export default function referenceTool(pi: ExtensionAPI) {
           (purpose === "advertising" ? audition : ""),
           audit);
       }
-      if (action === "search" || action === "profile") searchedInstagram = true;
       let anchor;
       if (group && args.like) {
         const reel = reels.get(args.like);
@@ -343,7 +348,7 @@ export default function referenceTool(pi: ExtensionAPI) {
         }
         if (action === "view" && frames.length && summary.media === "video" && summary.total_items === 1)
           reels.set(summary.source, {author:summary.author, duration:summary.duration});
-        if ((action === "view" || action === "web_read") && summary.source && (frames.length || summary.excerpt)) {
+        if (action === "view" && summary.source && frames.some((frame: {jpeg?: string}) => frame.jpeg)) {
           candidates.add(summary.source);
           if (discovered.has(sourceKey(input))) discovered.add(sourceKey(summary.source));
           const preview = {source: summary.source,

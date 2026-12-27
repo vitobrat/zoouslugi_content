@@ -19,12 +19,12 @@ PROJECT = Path(pi_runtime.__file__).resolve().parents[1]
 FIRST = "https://www.instagram.com/p/first/"
 ALIAS = "https://instagram.com/reel/first"
 SECOND = "https://www.instagram.com/p/second/"
+THIRD = "https://www.instagram.com/p/third/"
 ARTICLE = "https://example.org/article"
 CHOICE = {"action": "select", "input": FIRST, "observation": "Вопрос читателям", "comparison": "Больше ответов",
-          "ads": [{"source": url, "offer": "Приглашение", "evidence": "Показ услуги", "action": "Выбрать"}
-                  for url in (FIRST, SECOND, ARTICLE)],
-          "roles": ["story", "marketing"], "supporting": [
-              {"source": ARTICLE, "roles": ["language"], "observation": "Короткая реплика"}]}
+          "roles": ["story"]}
+AD = {"source": FIRST, "offer": "Приглашение", "evidence": "Показ услуги", "action": "Выбрать"}
+EXTRA = {"source": FIRST, "roles": ["language"], "observation": "Короткая реплика"}
 INSPECT = {"action": "inspect", "input": FIRST, "question": "Что отвечают читатели?"}
 PITCH = {"action": "concept", "input": "Мой сюжет", "argument": "Аргумент", "mechanism": "Контраст", "image": "Кадр"}
 ROUNDS = [
@@ -34,19 +34,19 @@ ROUNDS = [
     [{"action": "view", "input": FIRST}, {"action": "view", "input": FIRST, "start": 2},
      {"action": "view", "input": SECOND}, {**INSPECT, "question": ""}, INSPECT,
      {"action": "view", "input": ALIAS}, {"action": "view", "input": "https://www.instagram.com/p/unavailable/"}],
-    [CHOICE, {"action": "web_read", "input": ARTICLE}, CHOICE],
+    [CHOICE, {"action": "web_read", "input": ARTICLE}, {"action": "view", "input": THIRD}, CHOICE],
     [{**CHOICE, "input": "https://example.org/unopened"},
-     {**CHOICE, "supporting": [{**CHOICE["supporting"][0], "source": "https://example.org/unseen"}]},
-     {**CHOICE, "roles": ["story"]}, {**CHOICE, "input": SECOND}, {**CHOICE, "ads": CHOICE["ads"][:1] * 3},
-     {**CHOICE, "ads": [{**a, "source": "https://example.org/unseen"} for a in CHOICE["ads"]]},
-     {**CHOICE, "ads": [{**CHOICE["ads"][0], "source": ALIAS}, *CHOICE["ads"][1:]]}],
+     {**CHOICE, "supporting": [{**EXTRA, "source": ARTICLE}]},
+     {**CHOICE, "supporting": [{**EXTRA, "source": ALIAS}]}, {**CHOICE, "input": THIRD},
+     {**CHOICE, "ads": [AD, {**AD, "source": ALIAS}]},
+     {**CHOICE, "ads": [{**AD, "source": ARTICLE}]}, CHOICE],
     [PITCH], [PITCH],
 ]
 EDITORIAL = [
     [{"action": "purpose", "input": "editorial"}, {"action": "purpose", "input": "advertising"},
      {"action": "profile", "input": "demo"}, {"action": "web_search", "input": "story", "page": 2, "region": "us-en"}],
     [{"action": "view", "input": FIRST}, {"action": "view", "input": SECOND}],
-    [CHOICE, {"action": "web_read", "input": ARTICLE}],
+    [CHOICE, {"action": "web_read", "input": ARTICLE}, {"action": "view", "input": THIRD}],
     [{"action": "select", "input": SECOND, "roles": ["story"],
       "observation": "Реплика", "comparison": "Развитие"}, PITCH],
     [PITCH],
@@ -59,7 +59,8 @@ import base64, io, json, sys
 from PIL import Image
 action, arg, start, options = sys.argv[1:]
 if action in ("compare", "profile"):
-    result = {"results": [{"url": "https://www.instagram.com/p/first/", "likes": 12345, "comments": 75}]}
+    result = {"results": [{"url": "https://www.instagram.com/p/first/", "likes": 12345, "comments": 75},
+                          {"url": "https://www.instagram.com/p/second/"}]}
 elif action == "web_search":
     assert json.loads(options) == {"page": 2, "region": "us-en"}
     result = {"results": [{"url": "https://example.org/article"}]}
@@ -176,12 +177,12 @@ async def run(root, server, slot):
         assert _idea_evidence(log, session.session_id, {})[0] == choice
         assert records[-3]["status"] == "compare" and records[-3]["checked"] == 0
         assert records[-1]["status"] == "committed" and records[-1]["concept"]["story"] == "Мой сюжет"
-        assert choice["supporting"][0]["source"] == ARTICLE and choice["roles"] == CHOICE["roles"]
+        assert choice["supporting"] == choice["ads"] == [] and choice["roles"] == ["story"]
         assert choice["source"] == FIRST and (choice["likes"], choice["comments"]) == (12345, 75)
         assert choice["compared"] == [
             {"source": FIRST, "likes": 12345, "comments": 75},
             {"source": SECOND, "likes": None, "comments": 0},
-            {"source": ARTICLE, "likes": None, "comments": None},
+            {"source": THIRD, "likes": None, "comments": 0},
         ]
     else:
         assert "Другой автор" in decisions[-1]["error"]

@@ -27,6 +27,10 @@ CHOICE = {"action": "select", "input": FIRST, "observation": "Вопрос чи�
               {"source": ARTICLE, "roles": ["language"], "observation": "Короткая реплика"}]}
 INSPECT = {"action": "inspect", "input": FIRST, "question": "Что отвечают читатели?"}
 PITCH = {"action": "concept", "input": "Мой сюжет", "argument": "Аргумент", "mechanism": "Контраст", "image": "Кадр"}
+FIRST_DRAFT = {**PITCH, "input": "Закрытый черновик", "question": "Условие",
+               "observation": "Следствие", "comparison": "Без условия"}
+SECOND_DRAFT = {**PITCH, "question": "B"}
+PICK = {"action": "concept", "input": "B"}
 ROUNDS = [
     [{"action": "purpose", "input": "advertising"},
      {"action": "web_search", "input": "pet stories", "page": 2, "region": "us-en"},
@@ -40,7 +44,7 @@ ROUNDS = [
      {**CHOICE, "roles": ["story"]}, {**CHOICE, "input": SECOND}, {**CHOICE, "ads": CHOICE["ads"][:1] * 3},
      {**CHOICE, "ads": [{**a, "source": "https://example.org/unseen"} for a in CHOICE["ads"]]},
      {**CHOICE, "ads": [{**CHOICE["ads"][0], "source": ALIAS}, *CHOICE["ads"][1:]]}],
-    [PITCH], [PITCH],
+    [FIRST_DRAFT, SECOND_DRAFT], [SECOND_DRAFT, PICK], [PICK, PITCH], [PITCH],
 ]
 EDITORIAL = [
     [{"action": "purpose", "input": "editorial"}, {"action": "purpose", "input": "advertising"},
@@ -169,12 +173,20 @@ async def run(root, server, slot):
     browser, = [e for e in records if e.get("browser", {}).get("opened")]
     assert browser["responses"] == 1 and browser["browser"]["outcome"] == "partial"
     assert any(e.get("audit", {}).get("responses") == 1 for e in map(json.loads, trace.read_text().splitlines()))
-    decisions = [e for e in records if e["status"] in {"selected", "failed"} and e["call_id"] not in {"call_4_0", "call_5_0"}]
+    decisions = [e for e in records if e["status"] in {"selected", "failed"}
+                 and e["call_id"].startswith(("call_0_", "call_1_", "call_2_", "call_3_"))]
     assert [e["status"] for e in decisions[:-1]] == ["failed"] * 11, decisions
     if decisions[-1]["status"] == "selected":
         choice = decisions[-1]
         assert _idea_evidence(log, session.session_id, {})[0] == choice
-        assert records[-3]["status"] == "compare" and records[-3]["checked"] == 0
+        steps = [e for e in records[-14:] if e["status"] != "started"]
+        assert [e["status"] for e in steps] == [
+            "draft", "failed", "draft", "failed", "compare", "failed", "committed"]
+        assert [e["id"] for e in steps[:5:2]] == ["A", "B", "B"]
+        assert [e["turn"] for e in steps[:5:2]] == [5, 6, 7]
+        assert steps[4]["checked"] == 0 and steps[4]["example"]
+        assert "Закрытый черновик" not in log.read_text()
+        assert "Закрытый черновик" not in (root.parent / "claims/concepts.json").read_text()
         assert records[-1]["status"] == "committed" and records[-1]["concept"]["story"] == "Мой сюжет"
         assert choice["supporting"][0]["source"] == ARTICLE and choice["roles"] == CHOICE["roles"]
         assert choice["source"] == FIRST and (choice["likes"], choice["comments"]) == (12345, 75)

@@ -20,7 +20,7 @@ import sys
 EXACT = frozenset({
     "chatgpt.com", "auth.openai.com",
     "www.instagram.com", "i.instagram.com",
-    "html.duckduckgo.com", "search.brave.com", "www.bing.com",
+    "html.duckduckgo.com", "search.brave.com",
 })
 MEDIA = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,62}\.){1,3}(?:cdninstagram\.com|fbcdn\.net)")
 LOOP = "127.0.0.1"

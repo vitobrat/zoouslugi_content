@@ -23,7 +23,7 @@ def synthetic(name):
 
 @pytest.mark.parametrize("name", [
     "zoouslugi.com", "my.zoouslugi.com", "a.b.zoouslugi.com",
-    "r.jina.ai", "www.instagram.com.unlisted.invalid", "127.0.0.1",
+    "r.jina.ai", "www.instagram.com.unlisted.invalid", "127.0.0.1", "www.bing.com",
     "chatgpt.com.", "cdninstagram.com", "zoouslugi.com.fbcdn.net",
 ])
 def test_policy_is_closed_before_resolution(name):

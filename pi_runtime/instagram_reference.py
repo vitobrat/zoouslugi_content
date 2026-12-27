@@ -74,6 +74,9 @@ def engagement(post: Post) -> dict:
         "comments": count("comment_count"),
     }
     if media == "video":
+        duration = data.get("video_duration")
+        if type(duration) in (float, int) and 0 < duration <= 86400:
+            result["duration"] = duration
         result["views"] = None if hidden else count("view_count")
         result["plays"] = None if hidden else count("play_count")
     timestamp = count("taken_at")
@@ -211,13 +214,51 @@ def indexed_post(url: str, kind: str, *, aliases: bool = True) -> str | None:
     return f"https://www.instagram.com/{kind}/{match[3]}/"
 
 
+def reel_neighbors(rows: list[dict], anchor: dict) -> tuple[list[dict], list[str]]:
+    """Surface other creators first, keeping index order within each duration band."""
+    origin = (anchor.get("author") or "").lower()
+    seconds = anchor.get("duration")
+    ranked = []
+    for rank, row in enumerate(rows, 1):
+        author = (row.get("author") or "").lower()
+        if author and author == origin:
+            continue
+        if row.get("media") not in (None, "video"):
+            continue
+        if "/p/" in row["url"] and row.get("media") != "video":
+            continue
+        length = row.get("duration")
+        # A long explainer is not a close cut for a short reaction, or vice versa.
+        band = 1
+        if seconds and length:
+            band = 0 if seconds / 2 <= length <= seconds * 2 else 2
+        verified = author and row.get("media") == "video"
+        ranked.append((not verified, band, rank, author if verified else "", row))
+    first, rest, authors = [], [], []
+    for _, _, _, author, row in sorted(ranked):
+        if author and author not in authors:
+            first.append(row)
+            authors.append(author)
+        else:
+            rest.append(row)
+    return first + rest, authors
+
+
 def search(query: str, kind: str, *, compare: bool = False, region: str = "auto",
-           page: int = 1, covers: bool = False) -> dict:
+           page: int = 1, covers: bool = False, anchor: dict | None = None) -> dict:
     """Keep only direct Instagram links from the public web index."""
     if kind not in {"p", "reel", "web"} or not 1 <= len(query.strip()) <= 160:
         raise ValueError("Нужны тема и формат поиска.")
     if region not in {"auto", "ru-ru", "us-en"} or type(page) is not int or not 1 <= page <= 5:
         raise ValueError("Неверный регион или номер страницы.")
+    index_urls = []
+    pending = {}
+    excluded = set()
+    if anchor is not None:
+        seed = LINK.fullmatch(anchor.get("url", ""))
+        if not compare or kind != "reel" or not seed:
+            raise ValueError("Для поиска по образцу нужен просмотренный Reel.")
+        excluded = {seed[2], *anchor.get("grid", [])}
     if region == "auto":
         region = "us-en" if compare and not re.search("[а-яё]", query, re.I) else "ru-ru"
     phrase = query if kind == "web" else f"site:instagram.com/{kind}/ {query}"
@@ -236,6 +277,8 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
         except RatelimitException:
             raise
         except (DDGSException, requests.Timeout):
+            if pending:
+                break
             if len(queries) == 2 or (instagram and time.monotonic() - began > 12):
                 raise
             continue
@@ -244,6 +287,19 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
                 if kind == "web":
                     if not public_article(url):
                         continue
+                elif anchor is not None:
+                    url = indexed_post(url, "reel") or indexed_post(url, "p")
+                    if not url:
+                        continue
+                    index_urls.append([len(queries), url])
+                    kind_found, code = LINK.fullmatch(url).groups()
+                    if code in excluded:
+                        continue
+                    if kind_found == "p":
+                        pending.setdefault(code, {"url": url, "title": row["title"][:300],
+                                                  "snippet": (row.get("body") or "")[:320]})
+                        continue
+                    excluded.add(code)
                 elif not (url := indexed_post(url, kind, aliases=instagram)):
                     continue
                 if instagram and url in found:
@@ -253,6 +309,10 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
                     found[url]["snippet"] = (row.get("body") or "")[:320]
         if found or not instagram or time.monotonic() - began > 12:
             break
+    # Fill spare slots with post URLs; only a public video node can confirm them.
+    for code, row in pending.items():
+        if code not in excluded:
+            found[row["url"]] = row
     results = list(found.values())[:6]
     reply = {"attempts": len(queries)}
     if compare:
@@ -261,7 +321,11 @@ def search(query: str, kind: str, *, compare: bool = False, region: str = "auto"
         reply["queries"] = queries
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(preview_counts, results))
-        # Retain index relevance. A popular but unrelated post should not jump to the top.
+        if anchor is not None:
+            results, authors = reel_neighbors(results, anchor)
+            reply.update(like=anchor["url"], authors=authors, index_urls=index_urls,
+                         scope="Сначала разные авторы видео, приоритет близкой длительности. "
+                               "Сравни действие и надписи через view. По обложке сходство не установлено.")
         images = [(n, row.pop("_cover", None)) for n, row in enumerate(results, 1)]
         if covers:
             with ThreadPoolExecutor(max_workers=3) as pool:
@@ -436,7 +500,7 @@ if __name__ == "__main__":
         if action in {"search", "compare", "web_search"}:
             result = search(item, "web" if action == "web_search" else param,
                             compare=action != "search", region=options.get("region", "auto"),
-                            page=options.get("page", 1), covers=action == "compare")
+                            page=options.get("page", 1), covers=action == "compare", anchor=options.get("anchor"))
         elif action == "profile":
             name, page = profile_name(item), options.get("page", 1)
             result = shared_read(Path(os.environ["PI_IDEA_REFERENCE_GROUP"]), ("profile", name, page),

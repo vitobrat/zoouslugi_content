@@ -64,6 +64,7 @@ export function IdeaPage({ id }: { id: string }) {
   const returnToEdit = useRef(false);
   const scriptHeading = useRef<HTMLHeadingElement>(null);
   const order = useRef<HTMLHeadingElement>(null);
+  const noteField = useRef<HTMLTextAreaElement>(null);
   const latest = useRef<HTMLHeadingElement>(null);
   const [ordered, setOrdered] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -111,6 +112,20 @@ export function IdeaPage({ id }: { id: string }) {
     }
   }, [newBatch]);
   const hasDraft = Boolean(idea?.revision && !idea.planningCount);
+  useLayoutEffect(() => {
+    const field = noteField.current;
+    if (!field || CSS.supports("field-sizing", "content")) return;
+    // Older browsers need an explicit height after typing, draft recovery or rotation.
+    const fit = () => {
+      const top = field.scrollTop;
+      field.style.height = "auto";
+      field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
+      field.scrollTop = top;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [hasDraft, note]);
   const writing = idea?.status === "queued" || idea?.status === "running";
   const batchLocked = commands.locked("batch", id);
   const revising = commands.locked("revise", id);
@@ -153,7 +168,10 @@ export function IdeaPage({ id }: { id: string }) {
               <button type="button" className="wb-link" data-testid="revise-idea" disabled={writing || revising || saving}
                 aria-expanded={revise !== null} onClick={() => setRevise(revise ? null : idea.revision)}>
                 {revise ? "Закрыть правку" : "Дать замечание"}</button>
-              {!revise && !writing && <button type="button" className="wb-link idea-jump" onClick={() => order.current?.focus()}>К созданию</button>}
+              {!revise && !writing && <button type="button" className="wb-link idea-jump" onClick={() => {
+                order.current?.focus({ preventScroll: true });
+                order.current?.scrollIntoView({ block: "start" });
+              }}>К созданию</button>}
               {idea.batches.length > 0 && <button type="button" className="wb-link" onClick={() => latest.current?.focus()}>К результатам</button>}
             </div>
             {revise && <form className="wb-form wb-inset" onSubmit={(e) => {
@@ -175,16 +193,18 @@ export function IdeaPage({ id }: { id: string }) {
           if (!blocked) void commands.send({ kind: "batch", ideaId: id, note: note.trim(), expectedRevision: idea.revision, creativeCount });
         }}>
           <h2 tabIndex={-1} ref={order}>{idea.batches.length ? "Новая серия" : "Создать серию"}</h2>
-          <CountSelector label={idea.mode === "video" ? "Количество роликов" : "Количество каруселей"} maximum={4}
-            value={creativeCount} disabled={batchLocked} onChange={setCreativeCount} />
-          <label className="wb-field">Что учесть при создании?<textarea data-testid="batch-note" rows={2} placeholder="Необязательно"
+          <label className="wb-field">Что учесть при создании?<textarea ref={noteField} data-testid="batch-note" rows={5} placeholder="Необязательно"
             disabled={batchLocked} value={note} onChange={(e) => setNote(e.target.value)} /></label>
-          {blocked && <p className="wb-help" role="status">{edit !== null || revise !== null ? "Сначала завершите правку сценария." :
-            writing ? "Дождитесь обновления сценария." : "Проверяем отправку…"}</p>}
-          <button className="wb-primary" data-testid="generate-batch" disabled={blocked}
-            onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}>
-            Создать {creativeCount} {idea.mode === "video" ? creativeCount === 1 ? "ролик" : "ролика" :
-              creativeCount === 1 ? "карусель" : "карусели"}</button>
+          <div className="wb-form idea-order-actions">
+            <CountSelector label={idea.mode === "video" ? "Количество роликов" : "Количество каруселей"} maximum={4}
+              value={creativeCount} disabled={batchLocked} onChange={setCreativeCount} />
+            {blocked && <p className="wb-help" role="status">{edit !== null || revise !== null ? "Сначала завершите правку сценария." :
+              writing ? "Дождитесь обновления сценария." : "Проверяем отправку…"}</p>}
+            <button className="wb-primary" data-testid="generate-batch" disabled={blocked}
+              onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}>
+              Создать {creativeCount} {idea.mode === "video" ? creativeCount === 1 ? "ролик" : "ролика" :
+                creativeCount === 1 ? "карусель" : "карусели"}</button>
+          </div>
         </form>
       </div>}
       {idea.batches.map((batch, i) => <section key={batch.id} className="wb-batch" data-testid="batch" data-id={batch.id}>

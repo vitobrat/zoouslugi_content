@@ -63,7 +63,7 @@
 .publication-tile .wb-thumb img, .publication-tile .wb-thumb video { object-fit: contain; min-height: 0; }
 .publication-tile .wb-tile-actions { justify-content: space-between; }
 @media (min-width: 960px) {
-  .publication.wb { gap: 10px; }
+  .publication.wb { gap: 6px; }
   .publication .wb-head h1 { font-size: 2.75rem; margin-top: 0; }
   .publication .wb-caption p, .publication .wb-thread p { line-height: 1.4; }
   .publication .wb-gallery { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); column-gap: 24px; }

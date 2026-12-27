@@ -349,7 +349,8 @@ async function run(width, artifacts, browser) {
     await page.goto(server.origin, { waitUntil: "domcontentloaded" });
     await waitText(page, "h3", "С чего начнём?");
     await page.waitForFunction(() => document.querySelector(".brand-link img")?.naturalWidth > 0);
-    assert.equal(await page.$eval(".ui-size select", (el) => el.value), "normal");
+    assert.equal(await page.$("header select"), null);
+    assert.equal(await page.$eval("html", (el) => getComputedStyle(el).fontSize), "20px");
     assert.equal(await page.$("header a[href=\"#/requests\"]"), null);
     const carousel = await carouselJourney(page, server, session, dir, width);
     const video = await videoJourney(page, session, dir, width);

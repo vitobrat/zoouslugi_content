@@ -126,19 +126,10 @@ async function run(width) {
     return getComputedStyle(region).outlineStyle === "none" && parseFloat(marker.width) <= 64
       && parseFloat(marker.borderTopWidth) >= 2;
   }), "Region focus should have a short marker instead of a full outline");
-  const sizeLabel = async () => {
-    const result = await page.$eval(".ui-size", (label) => {
-      const box = (el) => el.getBoundingClientRect();
-      const text = box(label.querySelector("span"));
-      const select = box(label.querySelector("select"));
-      return {
-        secondRow: select.top >= box(document.querySelector(".brand-link")).bottom,
-        inlineLabel: text.width > 40 && text.right < select.left && text.top >= select.top && text.bottom <= select.bottom,
-      };
-    });
-    console.log("size control", page.viewport().width, result);
-    if (width === 320) assert.ok(result.secondRow);
-    if (result.secondRow) assert.ok(result.inlineLabel, `Missing size label at ${width}`);
+  const checkSize = async () => {
+    assert.equal(await page.$("header select, .ui-size"), null);
+    assert.equal(await page.$eval("html", (el) => getComputedStyle(el).fontSize), "20px");
+    assert.ok(await page.$eval(".brand-link", (el) => el.getBoundingClientRect().right <= innerWidth));
   };
   try {
     await page.goto("http://127.0.0.1/", { waitUntil: "domcontentloaded" });
@@ -155,7 +146,7 @@ async function run(width) {
     await page.waitForSelector(row);
     await snap("list");
     if (!before) {
-      await sizeLabel();
+      await checkSize();
       assert.equal(await page.evaluate(() => document.fonts.check("700 20px \"Nunito Sans\"", "Проверка")), true);
       assert.ok(await page.$eval(".brand-link img", (e) => e.naturalWidth > 0));
       await page.focus(search);
@@ -178,7 +169,7 @@ async function run(width) {
       await page.keyboard.type("нетсовпадений");
       await page.waitForSelector(".wb-empty");
       await page.click(".brief-search button");
-      await page.select(".ui-size select", "larger");
+      await page.evaluate(() => localStorage.setItem("pi-studio.ui-size", "normal"));
       listFailure = true;
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.waitForSelector(".wb-alert");
@@ -186,16 +177,14 @@ async function run(width) {
       listFailure = false;
       await page.click(".wb-alert button");
       await page.waitForSelector(row);
-      assert.equal(await page.$eval(".ui-size select", (input) => input.value), "larger");
-      await snap("larger");
-      await sizeLabel();
+      await checkSize();
+      await snap("restored");
       if (width === 390) {
         await page.setViewport({ width: 601, height: 844 });
-        await sizeLabel();
-        await page.screenshot({ path: `${out}/larger-601.png` });
+        await checkSize();
+        await page.screenshot({ path: `${out}/restored-601.png` });
         await page.setViewport({ width, height: 844 });
       }
-      await page.select(".ui-size select", "normal");
     }
     if (before) await page.click(openArchive);
     else {
@@ -212,13 +201,9 @@ async function run(width) {
     await noLeaks();
     assert.equal(await page.$eval("#caption", (e) => e.innerText), caption);
     assert.equal(await page.$$eval("#links a", (links) => links.map((a) => a.download).join("|")), "Материалы.zip|01.png|02.png|Подпись.txt");
-    for (const [size, scale] of [["normal", 1], ["large", 1.125], ["larger", 1.25]]) {
-      await page.select(".ui-size select", size);
-      await sizeLabel();
-      const px = await page.$eval("#caption", (e) => parseFloat(getComputedStyle(e).fontSize));
-      console.log("caption", width, size, px);
-      assert.ok(px >= (width > 600 ? 24.75 : 21.375) * scale, `caption ${size}: ${px}`);
-    }
+    await checkSize();
+    const px = await page.$eval("#caption", (e) => parseFloat(getComputedStyle(e).fontSize));
+    assert.ok(px >= (width > 600 ? 31.25 : 27.5), `caption: ${px}`);
     const pick = async (n) => {
       const selector = `#history li:nth-child(${n}) button`;
       await page.$eval(selector, async (el) => {

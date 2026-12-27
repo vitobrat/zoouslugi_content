@@ -31,7 +31,7 @@ async function exercise(browser, width) {
   const page = await browser.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(7500);
-  await page.setViewport({ width, height: width === 1366 ? 650 : width === 1440 ? 900 : 844 });
+  await page.setViewport({ width, height: width === 1280 ? 640 : width === 1366 ? 650 : width === 1440 ? 900 : 844 });
   let idea = {
     id: "one", slot: 1, generation_id: "g", revision: 1, status: "ready", title: "Утро в парке",
     description: "Друзья собираются на прогулку и выбирают место встречи.", steps, mode: "carousel",
@@ -111,7 +111,7 @@ async function exercise(browser, width) {
   assert.equal(await page.$(toggle), null);
   assert.ok(first.copy >= 24.75 && first.description >= 24.75);
   if (width >= 1280) {
-    assert.ok(first.copy >= 36 && first.description >= 32 && first.line >= width * .6);
+    assert.ok(first.copy >= 47 && first.description >= 42 && first.line >= width * .6);
     assert.ok(first.copyY < 530);
   }
   assert.ok(await page.$eval(".wb-description", (el) =>
@@ -159,20 +159,61 @@ async function exercise(browser, width) {
   await focusIs(".idea-script h2");
   assert.equal(writes[1].note, "Сохранить");
   assert.equal(writes[1].expected_revision, 2);
-  if (width < 980) {
-    await page.locator(".idea-jump").click();
-    await focusIs(".wb-order h2");
+  const note = t("batch-note");
+  await page.locator(".idea-jump").click();
+  await focusIs(".wb-order h2");
+  await page.keyboard.press("Tab");
+  await focusIs(note);
+  if (width >= 1280) {
+    assert.ok(await page.$eval(t("generate-batch"), (el) => el.getBoundingClientRect().bottom <= innerHeight));
   }
-  if (await page.$(".wb-order select")) await page.select(".wb-order select", "2");
-  else await page.locator(".wb-order label:has(input[data-count=\"2\"]) span").click();
-  await page.locator(t("batch-note")).fill("Показать озеро");
+  const longNote = ["На первой карточке покажи озеро.",
+    "Рядом с водой видна дорожка.",
+    "В середине оставь место для текста.",
+    "Сохрани порядок фотографий из сценария.",
+    "В конце напомни про время встречи.",
+    "Покажи вход в парк со стороны набережной."].join("\n");
+  const fieldSize = () => page.$eval(note, (el) => {
+    const style = getComputedStyle(el);
+    const height = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    return { lines: height / parseFloat(style.lineHeight), width: el.clientWidth, height, text: el.value };
+  });
+  const empty = await fieldSize();
+  await page.keyboard.sendCharacter(longNote);
+  await focusIs(note);
+  await page.$eval(note, (el) => el.scrollIntoView({ block: "center" }));
   await shot("order");
+  const filled = await fieldSize();
+  console.log("order", width, empty.width, empty.lines, filled.width, filled.lines);
+  assert.ok(empty.lines >= 4.9 && filled.lines >= 5.9);
+  if (width >= 1280) assert.ok(filled.width >= width * .55);
+  assert.equal(filled.text, longNote);
+  await page.locator(".wb-order label:has(input[data-count=\"2\"]) span").click();
+  assert.equal((await fieldSize()).text, longNote);
   await click("generate-batch");
   await focusIs("[data-testid=batch] h2");
   assert.equal(writes.length, 3);
   assert.equal(writes[2].creative_count, 2);
   assert.equal(writes[2].expected_revision, 2);
-  assert.equal(writes[2].note, "Показать озеро");
+  assert.equal(writes[2].note, longNote);
+  assert.equal(await page.$eval(".wb-order h2", (el) => el.innerText), "Новая серия");
+  assert.equal((await fieldSize()).text, "");
+  if (width === 1366) {
+    await page.locator(".idea-jump").click();
+    await page.focus(note);
+    await page.keyboard.sendCharacter(longNote.repeat(5));
+    const laptop = page.viewport();
+    await page.setViewport({ width: 390, height: 844 });
+    await focusIs(note);
+    assert.equal((await fieldSize()).text, longNote.repeat(5));
+    await page.setViewport(laptop);
+    await page.keyboard.down("Control");
+    await page.keyboard.press("a");
+    await page.keyboard.up("Control");
+    await page.keyboard.press("Backspace");
+    assert.deepEqual(await fieldSize(), empty);
+    await shot("new-series");
+  }
   await click("delete-idea");
   await focusIs(".wb-tail .wb-secondary");
   await page.keyboard.press("Enter");
@@ -229,23 +270,12 @@ async function exercise(browser, width) {
   await click("retry-idea");
   await page.waitForNetworkIdle({ idleTime: 100 });
   assert.equal(writes.length, 4);
-  {
-    const previous = await page.$eval(".ui-size select", (el) => el.value);
-    let mid = first;
-    if (previous === "normal") {
-      await page.select(".ui-size select", "large");
-      mid = await shot("large");
-      assert.ok(mid.copy > first.copy && mid.description > first.description);
-    }
-    await page.select(".ui-size select", "larger");
-    await page.reload();
-    await visible(".idea-copy");
-    assert.equal(await page.$eval(".ui-size select", (el) => el.value), "larger");
-    const zoom = await shot("larger");
-    assert.ok(zoom.copy > mid.copy && zoom.description > mid.description);
-    if (width >= 1280) assert.ok(zoom.copy >= 44 && zoom.line >= first.line);
-    await page.select(".ui-size select", previous);
-  }
+  await page.evaluate(() => localStorage.setItem("pi-studio.ui-size", "large"));
+  await page.reload();
+  await visible(".idea-copy");
+  const restored = await shot("restored");
+  assert.equal(restored.copy, first.copy);
+  assert.equal(restored.description, first.description);
   if (width === 390) {
     await page.$eval("h1", (el) => { el.scrollTop = el.scrollHeight; });
     assert.ok(await page.$eval("h1", (el) => el.scrollTop > 0));
@@ -270,7 +300,7 @@ let browser;
 try {
   browser = await puppeteer.launch({ executablePath: resolve(relativePath), headless: true,
     args: ["--disable-dev-shm-usage", ...(process.getuid?.() === 0 || process.env.PI_TEST_NO_SANDBOX === "1" ? ["--no-sandbox"] : [])] });
-  for (const width of [1366, 390, 1440, 320]) await exercise(browser, width);
+  for (const width of [1366, 390, 1440, 320, 1280]) await exercise(browser, width);
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

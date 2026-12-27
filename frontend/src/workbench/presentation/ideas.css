@@ -104,13 +104,19 @@
 
 .idea-page .wb-reference a { display: inline-flex; align-items: center; gap: 6px; }
 .idea-page .wb-reference a span { flex: none; }
-.idea-page .wb-order { background: var(--surface); }
+.idea-page .wb-order { background: var(--surface); align-items: start; gap: 12px; }
 .idea-page .wb-order h2,
 .idea-page .wb-batch h2 { scroll-margin-block: 24px; }
 .idea-page .wb-batch { min-width: 0; }
 .idea-page .wb-form,
 .idea-page .wb-field { grid-template-columns: minmax(0, 1fr); }
 .idea-page .wb-field textarea { field-sizing: content; min-height: 3.8em; max-height: 55vh; resize: vertical; }
+.idea-page .wb-order textarea {
+  min-height: calc(5lh + 1.2rem + 2px);
+  max-height: 52dvh;
+  overflow-wrap: anywhere;
+}
+.idea-page .idea-order-actions { gap: 12px; }
 .idea-page .idea-edit-step { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; border-top: 1px solid var(--line); padding-top: 16px; }
 .idea-page .idea-edit-step button { justify-self: start; }
 
@@ -122,15 +128,23 @@
   .idea-page .wb-section-head { margin-bottom: 10px; }
   .idea-list .wb-row-body strong { font-size: 2.25rem; line-height: 1.25; }
   .idea-list .idea-preview { font-size: 2rem; line-height: 1.35; }
-  .idea-page .wb-order { gap: 12px; }
   .idea-page .idea-editor { gap: 12px; }
   .idea-page .idea-editor > label { grid-template-columns: 7em minmax(0, 1fr); align-items: baseline; }
-  .idea-page .wb-order textarea { font-size: 1.75rem; }
+  .idea-page .wb-order textarea { font-size: 1.75rem; max-height: 65dvh; }
   .idea-page .brief-four { max-width: none; }
+  .idea-page .wb-order {
+    grid-template-columns: minmax(0, 1fr) clamp(360px, 29%, 440px);
+    column-gap: 24px;
+  }
+  .idea-page .wb-order h2 { grid-column: 1 / -1; }
 }
-@media (min-width: 1080px) {
-  .idea-page .idea-workspace { grid-template-columns: minmax(0, 1fr) clamp(360px, 29%, 440px); gap: 24px; }
-  .idea-page .idea-jump { display: none; }
+@media (min-width: 960px) and (max-height: 740px) {
+  .idea-page.wb { gap: 8px; }
+  .idea-page .idea-script { padding-block: 12px; }
+  .idea-page .idea-script .wb-section-head { margin-bottom: 6px; }
+  .idea-page .idea-actions, .idea-page .wb-steps { margin-top: 8px; }
+  .idea-page .idea-actions button { padding-block: 4px; }
+  .idea-page .wb-steps li { padding-block: 10px; }
 }
 
 @media (max-width: 600px) {

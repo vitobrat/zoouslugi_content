@@ -181,10 +181,8 @@ try {
   await writeFile(filename, "Длинное имя");
   await fileInput.uploadFile(filename);
   await page.waitForSelector(".wb-files li:nth-child(2)");
-  await page.evaluate(() => { document.documentElement.dataset.uiSize = "larger"; });
   await shot("brief-expanded-320");
   await page.click(".wb-files li:last-child button");
-  await page.evaluate(() => { document.documentElement.dataset.uiSize = "normal"; });
   await page.setViewport({ width: 390, height: 844 });
   await page.click(`${t("model-settings")} summary`);
   await shot("brief-ready-390");

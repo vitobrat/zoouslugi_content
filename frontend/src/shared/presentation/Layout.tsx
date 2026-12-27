@@ -25,16 +25,6 @@ export function Layout() {
   const main = useRef<HTMLElement>(null);
   const previous = useRef(pathname);
   const [position, remember] = useState<ListPosition>();
-  const [size, setSize] = useState(() => {
-    try {
-      const saved = localStorage.getItem("pi-studio.ui-size");
-      return saved === "large" || saved === "larger" ? saved : "normal";
-    } catch { return "normal"; }
-  });
-  useLayoutEffect(() => {
-    document.documentElement.dataset.uiSize = size;
-    try { localStorage.setItem("pi-studio.ui-size", size); } catch { /* Storage is optional. */ }
-  }, [size]);
   useLayoutEffect(() => {
     const name = pageName(pathname);
     document.title = `${name} · Контент-студия ЗооУслуг`;
@@ -54,13 +44,6 @@ export function Layout() {
           <img src={logo} alt="ЗооУслуги" width="136" height="21" />
           <span>Контент-студия</span>
         </Link>
-        <label className="ui-size"><span>Размер текста</span>
-          <select value={size} onChange={(event) => setSize(event.target.value)}>
-            <option value="normal">Обычный</option>
-            <option value="large">Крупный</option>
-            <option value="larger">Ещё крупнее</option>
-          </select>
-        </label>
       </header>
       <main id="workspace" ref={main} tabIndex={-1} aria-label={pageName(pathname)} className="workspace">
         <Outlet context={{ position, remember }} />

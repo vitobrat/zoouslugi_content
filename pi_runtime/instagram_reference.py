@@ -358,23 +358,33 @@ def video_frames(url: str, directory: Path, at: float | None = None) -> list[tup
     ffmpeg = ROOT / "node_modules/@ffmpeg-installer/linux-x64/ffmpeg"
     duration = float(subprocess.check_output([probe, *args, "-show_entries", "format=duration",
                                               "-of", "csv=p=0", video], timeout=6))
-    frames = []
     if at is not None and not 0 <= at < duration:
         raise ValueError("Время вне ролика.")
-    times = (0, duration * 0.12, duration * 0.5, duration * 0.85) if at is None else (
-        at, *(at + offset for offset in (0.5, 1, 2) if at + offset < duration - 0.1))
-    for at in times:
-        frame = subprocess.check_output([ffmpeg, *args, "-ss", str(at), "-i", video, "-frames:v", "1",
-                                        "-vf", "scale=480:640:force_original_aspect_ratio=decrease",
-                                        "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], timeout=8)
+
+    def sample(second: float, timeout: int = 8) -> tuple[str, bytes]:
+        frame = subprocess.check_output([ffmpeg, *args, "-ss", str(second), "-i", video, "-frames:v", "1",
+                                         "-vf", "scale=480:640:force_original_aspect_ratio=decrease",
+                                         "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], timeout=timeout)
         if not frame:
             raise ValueError("Кадр недоступен.")
-        frames.append((f"{at:.1f} с из {duration:.1f} с", frame))
+        return f"{second:.1f} с из {duration:.1f} с", frame
+
+    if at is not None:
+        return [sample(at), *(sample(at + offset) for offset in (0.5, 1, 2) if at + offset < duration - 0.1)]
+    frames = [sample(duration * fraction) for fraction in (0, 0.12, 0.5, 0.85)]
+    # A closing line may still be animating at 85%. Keep the overview if the video ends before the audio.
+    if duration >= 5:
+        try:
+            closing = sample(duration - 0.5, timeout=2)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return frames
+        if closing[1] != frames[-1][1]:
+            frames.append(closing)
     return frames
 
 
 def view(url: str, start: int, at: float | None = None) -> dict:
-    """Read an ordered page of slides or four sampled video frames."""
+    """Read an ordered page of slides or a time-labelled video sample."""
     match = LINK.fullmatch(url)
     if not match or type(start) is not int or start < 1:
         raise ValueError("Нужны прямая ссылка Instagram и номер слайда от 1.")

@@ -12,8 +12,10 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
+from statistics import median
 from urllib.parse import urlsplit
 
 import requests
@@ -54,17 +56,50 @@ def public_article(url: str) -> bool:
 
 
 def engagement(post: Post) -> dict:
-    """Keep raw public counts; Instaloader's normalized properties default to zero."""
+    """Read public context from the existing node, without fetching extra fields."""
     data = post._node
 
     def count(field):
         value = data.get(field)
         return value if type(value) is int and value >= 0 else None
 
-    return {
-        "likes": None if data.get("like_and_view_counts_disabled") else count("like_count"),
+    hidden = data.get("like_and_view_counts_disabled")
+    media = {1: "photo", 2: "video", 8: "carousel"}.get(data.get("media_type"))
+    user = data.get("user") or {}
+    author = user.get("username") if isinstance(user, dict) else None
+    result = {
+        "author": author if isinstance(author, str) and re.fullmatch(r"[a-zA-Z0-9._]{1,30}", author) else None,
+        "media": media,
+        "likes": None if hidden else count("like_count"),
         "comments": count("comment_count"),
     }
+    if media == "video":
+        result["views"] = None if hidden else count("view_count")
+        result["plays"] = None if hidden else count("play_count")
+    timestamp = count("taken_at")
+    if timestamp and timestamp <= time.time():
+        result["published"] = datetime.fromtimestamp(timestamp, UTC).date().isoformat()
+    return result
+
+
+def peer_medians(rows: list[dict]) -> list[dict]:
+    """Describe one profile page, counting each post once per available metric."""
+    groups = {}
+    for position, row in enumerate(rows, 1):
+        if row.get("author") and row.get("media"):
+            group = groups.setdefault((row["author"].lower(), row["media"]), {})
+            group.setdefault(row["url"], (position, row))
+    summaries = []
+    for (author, media), items in groups.items():
+        stats = {}
+        for field in ("likes", "comments", "views", "plays"):
+            values = [row[field] for _, row in items.values() if row.get(field) is not None]
+            if len(values) >= 4:
+                stats[field] = {"n": len(values), "median": median(values)}
+        if stats:
+            summaries.append({"author": author, "media": media,
+                              "positions": [pos for pos, _ in items.values()], **stats})
+    return summaries
 
 
 def preview_counts(row: dict) -> dict:
@@ -81,12 +116,11 @@ def post_summary(post: Post, row: dict) -> dict:
     """Extract only metadata already present in the search or profile response."""
     data = post._node
     result = {**row, **engagement(post)}
-    kind = {1: "photo", 2: "video", 8: "carousel"}.get(data.get("media_type"))
+    kind = result["media"]
     items = data.get("carousel_media") or []
     caption = data.get("caption") or {}
     if isinstance(caption, dict):
         result["caption"] = (caption.get("text") or "")[:360]
-    result["media"] = kind
     result["total_items"] = len(items) or (1 if kind in {"photo", "video"} else None)
     cover = items[0] if items else data
     versions = (cover.get("image_versions2") or {}).get("candidates") or []
@@ -119,8 +153,7 @@ def profile(name: str, page: int) -> dict:
             kind = "reel" if post.typename == "GraphVideo" else "p"
             url = f"https://www.instagram.com/{kind}/{post.shortcode}/"
             if LINK.fullmatch(url):
-                author = (post._node.get("user") or {}).get("username")
-                results.append(post_summary(post, {"url": url, "author": author}))
+                results.append(post_summary(post, {"url": url}))
         bio = (account.biography or "")[:360]
     images = [(n, row.pop("_cover", None)) for n, row in enumerate(results, 1)]
     deadline = time.monotonic() + 12
@@ -130,7 +163,13 @@ def profile(name: str, page: int) -> dict:
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         frames = [f for f in pool.map(bounded_cover, images) if f]
-    return {"profile": name, "bio": bio, "page": page, "results": results, "frames": frames}
+    reply = {"profile": name, "bio": bio, "page": page, "results": results, "frames": frames}
+    if context := peer_medians(results):
+        reply["peer_medians"] = context
+        reply["scope"] = ("Медианы по автору и формату только на этой странице, включая сам пост. "
+                          "Сверь даты и тему. Запуски (plays) отдельно от просмотров (views). "
+                          "Сравни отклик у подходящих примеров, не делай вывод о продажах.")
+    return reply
 
 
 def shared_read(group: Path, key: tuple, load) -> dict:
